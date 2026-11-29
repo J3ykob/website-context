@@ -307,7 +307,7 @@ a { color: var(--text); }
   function kpiText(label, text, detail) { var k = kpi(label, 0, detail); k.querySelector('.n').textContent = text; return k; }
   function renderAds(d) {
     var a = d.ads || { configured: false }, note = $('ads-note'), box = $('ads');
-    if (!a.configured) { box.hidden = true; note.hidden = false; note.textContent = 'Not connected yet: set META_ADS_TOKEN and META_AD_ACCOUNT_ID on the server to see spend, impressions and clicks here.'; return; }
+    if (!a.configured) { box.hidden = true; note.hidden = false; note.textContent = 'Spend, impressions and cost per click are read in the Instagram app (Ad tools): the ads run on an Instagram ad account that Meta does not open to this page. Clicks, demos opened and demos created from those ads are counted above under Meta ads.'; return; }
     if (a.error) { box.hidden = true; note.hidden = false; note.textContent = 'Meta did not return the ad numbers: ' + a.error; return; }
     note.hidden = true; box.hidden = false;
     var t = a.totals, cur = a.currency, signups = d.sources.filter(function (s) { return s.source === 'meta'; })[0].signups;
