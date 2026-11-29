@@ -5,6 +5,8 @@ describe("site visits", () => {
   it("reads the source from the landing URL, then from the referring site", () => {
     expect(classifySource({ fbclid: "abc", utm_campaign: "spring" }, "l.facebook.com", "whisp.so")).toEqual({ source: "meta", campaign: "spring" });
     expect(classifySource({ gclid: "x" }, "", "whisp.so").source).toBe("google");
+    expect(classifySource({ ttclid: "x", utm_campaign: "tt1" }, "", "whisp.so")).toEqual({ source: "tiktok", campaign: "tt1" });
+    expect(classifySource({ utm_source: "tiktok" }, "", "whisp.so").source).toBe("tiktok");
     expect(classifySource({ utm_source: "Instagram" }, "", "whisp.so")).toEqual({ source: "meta", campaign: "instagram" });
     expect(classifySource({ utm_source: "newsletter", utm_campaign: "nov" }, "", "whisp.so")).toEqual({ source: "campaign", campaign: "nov" });
     expect(classifySource({}, "www.wykop.pl", "whisp.so")).toEqual({ source: "referral", campaign: "wykop.pl" });

@@ -15,15 +15,15 @@ import { createHash } from "crypto";
 import { d1Query } from "../storage/conversation-store.js";
 
 export type VisitKind = "page" | "demo" | "signup";
-export type Source = "meta" | "google" | "campaign" | "referral" | "direct";
-export const SOURCES: Source[] = ["meta", "google", "campaign", "referral", "direct"];
+export type Source = "meta" | "google" | "campaign" | "referral" | "direct" | "tiktok";
+export const SOURCES: Source[] = ["meta", "google", "campaign", "referral", "direct", "tiktok"];
 
 /** The calendar day in Poland (YYYY-MM-DD) - the day the owner reads the numbers by. */
 export function warsawDay(d: Date | string = new Date()): string {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Warsaw" }).format(typeof d === "string" ? new Date(d) : d);
 }
 
-const AD_HOSTS: Record<string, Source> = { facebook: "meta", fb: "meta", instagram: "meta", ig: "meta", meta: "meta", google: "google", adwords: "google", youtube: "google" };
+const AD_HOSTS: Record<string, Source> = { facebook: "meta", fb: "meta", instagram: "meta", ig: "meta", meta: "meta", google: "google", adwords: "google", youtube: "google", tiktok: "tiktok" };
 
 /**
  * Where a visit came from, read from the landing URL's parameters and the referring host:
@@ -36,6 +36,7 @@ export function classifySource(q: Record<string, unknown>, refHost: string, ownH
   const campaign = p("utm_campaign");
   if (p("fbclid")) return { source: "meta", campaign };
   if (p("gclid") || p("gbraid") || p("wbraid")) return { source: "google", campaign };
+  if (p("ttclid")) return { source: "tiktok", campaign };
   if (utm) return { source: AD_HOSTS[utm] || "campaign", campaign: campaign || utm };
   const ref = refHost.toLowerCase().replace(/^www\./, ""), own = ownHost.toLowerCase().replace(/^www\./, "");
   if (ref && ref !== own && !ref.endsWith(".onrender.com")) return { source: "referral", campaign: ref };
@@ -172,7 +173,7 @@ export function buildStats(input: { days: number; today: string; includeInternal
     days, from: list[0], to: today, includeInternal,
     totals: {
       pageVisits: sum((d) => SOURCES.reduce((a, s) => a + d.visits[s], 0)), visitors: seen.visitors.size,
-      adVisits: visitsBySource.meta + visitsBySource.google + visitsBySource.campaign,
+      adVisits: visitsBySource.meta + visitsBySource.google + visitsBySource.tiktok + visitsBySource.campaign,
       demoVisits: sum((d) => d.demoVisits), signups: sum((d) => d.signups), demosCreated: tenants.length,
       conversations: sessions.length, userMessages: sum((d) => d.userMessages),
       oneMessageConversations: sessions.filter((s) => Number(s.user_messages) <= 1).length,

@@ -15,7 +15,7 @@
   --bg: #0a0e1a; --surface: #0d1220; --line: rgba(255,255,255,0.08); --line-bright: rgba(255,255,255,0.16);
   --text: #f1f5f9; --text-2: #94a3b8; --text-3: #64748b; --blue: #3b82f6; --red: #ef4444;
   /* chart series, fixed order (validated on --surface for colour-blind separation) */
-  --s-meta: #338ced; --s-google: #e76624; --s-campaign: #00a888; --s-referral: #d28e05; --s-direct: #e24d8b;
+  --s-meta: #338ced; --s-google: #e76624; --s-campaign: #00a888; --s-referral: #d28e05; --s-direct: #e24d8b; --s-tiktok: #9887ef;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body { font-family: var(--font); background: var(--bg); color: var(--text); line-height: 1.5; -webkit-font-smoothing: antialiased; min-height: 100vh; }
@@ -154,7 +154,8 @@ a { color: var(--text); }
     { key: 'google', label: 'Google ads', color: 'var(--s-google)' },
     { key: 'campaign', label: 'Other campaigns', color: 'var(--s-campaign)' },
     { key: 'referral', label: 'Other sites', color: 'var(--s-referral)' },
-    { key: 'direct', label: 'Direct', color: 'var(--s-direct)' }
+    { key: 'direct', label: 'Direct', color: 'var(--s-direct)' },
+    { key: 'tiktok', label: 'TikTok ads', color: 'var(--s-tiktok)' }
   ];
   var SRC_BY = {}; SRC.forEach(function (s) { SRC_BY[s.key] = s; });
   var state = { days: 30, internal: false };
