@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>Traffic - Whisp</title>
+<link rel="icon" href="/favicon-32.png">
+<link href="/fonts/fonts.css" rel="stylesheet">
+<style>
+:root {
+  color-scheme: dark;
+  --font: "Archivo", -apple-system, system-ui, sans-serif;
+  --serif: "DM Serif Display", Georgia, serif;
+  --bg: #0a0e1a; --surface: #0d1220; --line: rgba(255,255,255,0.08); --line-bright: rgba(255,255,255,0.16);
+  --text: #f1f5f9; --text-2: #94a3b8; --text-3: #64748b; --blue: #3b82f6; --red: #ef4444;
+  /* chart series, fixed order (validated on --surface for colour-blind separation) */
+  --s-meta: #338ced; --s-google: #e76624; --s-campaign: #00a888; --s-referral: #d28e05; --s-direct: #e24d8b;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: var(--font); background: var(--bg); color: var(--text); line-height: 1.5; -webkit-font-smoothing: antialiased; min-height: 100vh; }
+main { max-width: 1160px; margin: 0 auto; padding: 28px 20px 80px; }
+header { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end; justify-content: space-between; margin-bottom: 8px; }
+h1 { font-family: var(--serif); font-weight: 400; font-size: 34px; line-height: 1.1; }
+h2 { font-size: 13px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text-2); margin: 40px 0 14px; }
+h3 { font-size: 15px; font-weight: 600; margin-bottom: 2px; }
+.sub { color: var(--text-2); font-size: 13px; }
+.controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.seg button { background: transparent; color: var(--text-2); border: 0; padding: 8px 14px; font: inherit; font-size: 13px; cursor: pointer; min-height: 36px; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"] { background: rgba(59,130,246,.18); color: var(--text); }
+label.check { display: inline-flex; gap: 8px; align-items: center; font-size: 13px; color: var(--text-2); cursor: pointer; min-height: 36px; }
+button:focus-visible, input:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-top: 22px; }
+.kpi, .card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 18px 20px; min-width: 0; }
+.kpi .n { font-family: var(--serif); font-size: 36px; line-height: 1.1; margin-top: 4px; }
+.kpi .l { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-2); }
+.kpi .d { font-size: 12px; color: var(--text-3); margin-top: 4px; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; margin-top: 12px; }
+.card + .card.block { margin-top: 12px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--text-2); margin: 10px 0 4px; }
+.legend i, .dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.chart { position: relative; margin-top: 8px; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart text { fill: var(--text-3); font-size: 11px; font-family: var(--font); }
+.chart .grid { stroke: var(--line); stroke-width: 1; }
+.chart .hit { fill: transparent; }
+.chart .hit:hover { fill: rgba(255,255,255,.04); }
+.tip { position: absolute; pointer-events: none; background: #1a2236; border: 1px solid var(--line-bright); border-radius: 10px; padding: 8px 10px; font-size: 12px; white-space: nowrap; box-shadow: 0 8px 32px rgba(0,0,0,.45); z-index: 5; }
+.tip b { display: block; margin-bottom: 4px; font-weight: 600; }
+.tip div { display: flex; justify-content: space-between; gap: 16px; color: var(--text-2); }
+.tip div span:last-child { color: var(--text); font-variant-numeric: tabular-nums; }
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+th, td { text-align: left; padding: 8px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { color: var(--text-3); font-weight: 600; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+td.wrap { white-space: normal; word-break: break-word; }
+tr:last-child td { border-bottom: 0; }
+.pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; border: 1px solid var(--line-bright); color: var(--text-2); }
+.empty { color: var(--text-3); font-size: 13px; padding: 14px 0 4px; }
+.note { border-left: 3px solid var(--blue); padding: 2px 0 2px 14px; color: var(--text-2); font-size: 13px; margin-top: 16px; }
+.err { color: #fca5a5; font-size: 13px; margin-top: 12px; }
+#login { max-width: 420px; margin: 80px auto; }
+#login input { width: 100%; margin: 14px 0 12px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line-bright); background: rgba(255,255,255,.05); color: var(--text); font: inherit; }
+.btn { background: var(--blue); color: #fff; border: 0; border-radius: 10px; padding: 10px 16px; font: inherit; font-weight: 600; cursor: pointer; min-height: 40px; }
+details { margin-top: 10px; } summary { cursor: pointer; color: var(--text-2); font-size: 12px; }
+a { color: var(--text); }
+</style>
+</head>
+<body>
+<main>
+  <section id="login" class="card" hidden>
+    <h3>Traffic statistics</h3>
+    <p class="sub">Enter the admin secret to see the numbers. It stays in this browser tab only.</p>
+    <form id="login-form">
+      <input id="secret" type="password" autocomplete="off" aria-label="Admin secret" placeholder="Admin secret">
+      <button class="btn" type="submit">Open</button>
+      <p class="err" id="login-err" hidden></p>
+    </form>
+  </section>
+
+  <div id="app" hidden>
+    <header>
+      <div>
+        <h1>Traffic</h1>
+        <p class="sub" id="range-note"></p>
+      </div>
+      <div class="controls">
+        <div class="seg" id="range" role="group" aria-label="Time range">
+          <button type="button" data-d="7">7 days</button>
+          <button type="button" data-d="14">14 days</button>
+          <button type="button" data-d="30">30 days</button>
+          <button type="button" data-d="90">90 days</button>
+        </div>
+        <label class="check"><input type="checkbox" id="internal"> Include our own visits</label>
+      </div>
+    </header>
+    <p class="err" id="err" hidden></p>
+
+    <div class="kpis" id="kpis"></div>
+    <p class="note" id="since-note" hidden></p>
+
+    <h2>Ads and page traffic</h2>
+    <div class="card">
+      <h3>Page visits per day, by source</h3>
+      <p class="sub">Visits to the homepage, /claim and /build. Crawlers are left out.</p>
+      <div class="legend" id="src-legend"></div>
+      <div class="chart" id="chart-visits"></div>
+      <details><summary>Show as a table</summary><div class="scroll" id="table-visits"></div></details>
+    </div>
+    <div class="grid2">
+      <div class="card"><h3>From visit to demo, by source</h3><p class="sub">A visitor counts under the source of their first page visit that day.</p><div class="scroll" id="sources"></div></div>
+      <div class="card"><h3>Campaigns and referring sites</h3><p class="sub">The utm_campaign of the ad link, or the site that linked to us.</p><div class="scroll" id="campaigns"></div></div>
+    </div>
+    <p class="note">Ad spend, impressions and clicks are in Meta Ads Manager - this page shows what happened after the click, for everyone (also visitors who declined the Meta Pixel). Put <code>utm_campaign</code> in each ad's link to see campaigns apart.</p>
+
+    <h2>Demos</h2>
+    <div class="grid2">
+      <div class="card"><h3>Demos created per day</h3><p class="sub">New businesses in the registry, however they were created.</p><div class="chart" id="chart-demos"></div></div>
+      <div class="card"><h3>Demo page visits per day</h3><p class="sub">A live demo page was opened.</p><div class="chart" id="chart-demovisits"></div></div>
+    </div>
+    <div class="grid2">
+      <div class="card"><h3>Who created them</h3><div class="scroll" id="creators"></div></div>
+      <div class="card"><h3>Most visited demos</h3><div class="scroll" id="topdemos"></div></div>
+      <div class="card"><h3>All demos by status</h3><p class="sub">The whole registry, not only this period.</p><div class="scroll" id="statuses"></div></div>
+    </div>
+    <div class="card block" style="margin-top:12px"><h3>Created in this period</h3><div class="scroll" id="recent"></div></div>
+
+    <h2>Conversations</h2>
+    <div class="grid2">
+      <div class="card"><h3>Conversations per day</h3><p class="sub">Chats with visitors. Our own test chats are never recorded.</p><div class="chart" id="chart-chats"></div></div>
+      <div class="card"><h3>Businesses with the most conversations</h3><div class="scroll" id="chat-tenants"></div></div>
+    </div>
+  </div>
+</main>
+
+<script>
+(function () {
+  var SRC = [
+    { key: 'meta', label: 'Meta ads', color: 'var(--s-meta)' },
+    { key: 'google', label: 'Google ads', color: 'var(--s-google)' },
+    { key: 'campaign', label: 'Other campaigns', color: 'var(--s-campaign)' },
+    { key: 'referral', label: 'Other sites', color: 'var(--s-referral)' },
+    { key: 'direct', label: 'Direct', color: 'var(--s-direct)' }
+  ];
+  var SRC_BY = {}; SRC.forEach(function (s) { SRC_BY[s.key] = s; });
+  var state = { days: 30, internal: false };
+  var $ = function (id) { return document.getElementById(id); };
+  var NS = 'http://www.w3.org/2000/svg';
+
+  function el(tag, attrs, kids) {
+    var e = document.createElement(tag);
+    for (var k in (attrs || {})) { if (k === 'text') e.textContent = attrs[k]; else if (k === 'class') e.className = attrs[k]; else e.setAttribute(k, attrs[k]); }
+    (kids || []).forEach(function (c) { e.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
+    return e;
+  }
+  function svg(tag, attrs) { var e = document.createElementNS(NS, tag); for (var k in attrs) e.setAttribute(k, attrs[k]); return e; }
+  function fmt(n) { return Number(n || 0).toLocaleString('en-US'); }
+  function pct(a, b) { return b ? Math.round(100 * a / b) + '%' : '-'; }
+  function dayLabel(d) { var p = d.split('-'); return Number(p[2]) + ' ' + ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][Number(p[1]) - 1]; }
+  function secret() { try { return sessionStorage.getItem('whisp-admin') || ''; } catch (e) { return ''; } }
+
+  // rows: [{...}], cols: [{h, v(row) -> string|Node, num}]
+  function table(target, rows, cols, emptyText) {
+    target.textContent = '';
+    if (!rows.length) { target.appendChild(el('p', { class: 'empty', text: emptyText || 'Nothing in this period.' })); return; }
+    var t = el('table'), hr = el('tr');
+    cols.forEach(function (c) { hr.appendChild(el('th', { class: c.num ? 'num' : '', text: c.h })); });
+    t.appendChild(el('thead', {}, [hr]));
+    var tb = el('tbody');
+    rows.forEach(function (r) {
+      var tr = el('tr');
+      cols.forEach(function (c) { var v = c.v(r); tr.appendChild(el('td', { class: (c.num ? 'num' : '') + (c.wrap ? ' wrap' : '') }, [v instanceof Node ? v : String(v)])); });
+      tb.appendChild(tr);
+    });
+    t.appendChild(tb); target.appendChild(t);
+  }
+
+  // Stacked daily bars. series: [{label, color, v(day) -> number}]
+  function bars(target, daily, series) {
+    target.textContent = '';
+    var W = Math.max(280, Math.round(target.clientWidth || 720)), H = 220, L = 34, R = 6, T = 8, B = 24, n = daily.length;
+    var totals = daily.map(function (d) { return series.reduce(function (a, s) { return a + s.v(d); }, 0); });
+    var max = Math.max.apply(null, totals.concat([0]));
+    if (!max) { target.appendChild(el('p', { class: 'empty', text: 'Nothing in this period.' })); return; }
+    var step = Math.max(1, Math.ceil(max / 4)); var top = step * Math.ceil(max / step);
+    var s = svg('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': 'Daily bar chart, ' + series.map(function (x) { return x.label; }).join(', ') });
+    var ph = H - T - B, slot = (W - L - R) / n, bw = Math.max(2, Math.min(28, slot - 2));
+    for (var g = 0; g <= top; g += step) {
+      var y = T + ph - ph * g / top;
+      s.appendChild(svg('line', { class: 'grid', x1: L, x2: W - R, y1: y, y2: y }));
+      var tx = svg('text', { x: L - 6, y: y + 4, 'text-anchor': 'end' }); tx.textContent = g; s.appendChild(tx);
+    }
+    var every = Math.ceil(n / Math.max(3, Math.floor(W / 90)));
+    var tip = el('div', { class: 'tip', hidden: '' });
+    daily.forEach(function (d, i) {
+      var x = L + slot * i + (slot - bw) / 2, yb = T + ph, live = series.filter(function (q) { return q.v(d) > 0; });
+      live.forEach(function (q, j) {
+        var h = ph * q.v(d) / top, gap = j < live.length - 1 ? 2 : 0, hh = Math.max(1, h - gap), last = j === live.length - 1;
+        var r = last ? Math.min(4, bw / 2, hh) : 0;
+        var yy = yb - h + gap;
+        // rounded top only on the top segment; square at the baseline
+        var p = 'M' + x + ',' + (yy + hh) + ' V' + (yy + r) + ' Q' + x + ',' + yy + ' ' + (x + r) + ',' + yy + ' H' + (x + bw - r) + ' Q' + (x + bw) + ',' + yy + ' ' + (x + bw) + ',' + (yy + r) + ' V' + (yy + hh) + ' Z';
+        var path = svg('path', { d: p }); path.style.fill = q.color; s.appendChild(path);
+        yb -= h;
+      });
+      if (i % every === 0 || i === n - 1) {
+        if (!(i === n - 1 && (n - 1) % every !== 0 && (n - 1) % every < every / 2)) {
+          var lx = svg('text', { x: L + slot * i + slot / 2, y: H - 6, 'text-anchor': 'middle' }); lx.textContent = dayLabel(d.day); s.appendChild(lx);
+        }
+      }
+      var hit = svg('rect', { class: 'hit', x: L + slot * i, y: T, width: slot, height: ph, tabindex: 0, 'aria-label': dayLabel(d.day) + ': ' + series.map(function (q) { return q.label + ' ' + q.v(d); }).join(', ') });
+      var show = function () {
+        tip.textContent = '';
+        tip.appendChild(el('b', { text: dayLabel(d.day) }));
+        series.forEach(function (q) {
+          if (series.length > 1 && !q.v(d)) return;
+          var dot = el('i', { class: 'dot' }); dot.style.background = q.color;
+          tip.appendChild(el('div', {}, [el('span', {}, [dot, q.label]), el('span', { text: fmt(q.v(d)) })]));
+        });
+        if (series.length > 1) tip.appendChild(el('div', {}, [el('span', { text: 'Total' }), el('span', { text: fmt(totals[i]) })]));
+        tip.hidden = false;
+        var box = target.getBoundingClientRect(), cx = (L + slot * i + slot / 2) / W * box.width;
+        tip.style.top = '4px';
+        if (cx > box.width / 2) { tip.style.left = ''; tip.style.right = (box.width - cx + 12) + 'px'; } else { tip.style.right = ''; tip.style.left = (cx + 12) + 'px'; }
+      };
+      hit.addEventListener('mouseenter', show); hit.addEventListener('focus', show);
+      hit.addEventListener('mouseleave', function () { tip.hidden = true; }); hit.addEventListener('blur', function () { tip.hidden = true; });
+      s.appendChild(hit);
+    });
+    target.appendChild(s); target.appendChild(tip);
+  }
+
+  function kpi(label, n, detail) { return el('div', { class: 'kpi' }, [el('div', { class: 'l', text: label }), el('div', { class: 'n', text: fmt(n) }), el('div', { class: 'd', text: detail || '' })]); }
+  function srcCell(key) { var s = SRC_BY[key] || { label: key, color: 'var(--text-3)' }; var d = el('i', { class: 'dot' }); d.style.background = s.color; return el('span', {}, [d, s.label]); }
+
+  function render(d) {
+    var t = d.totals;
+    $('range-note').textContent = dayLabel(d.from) + ' - ' + dayLabel(d.to) + ', days by Polish time' + (d.includeInternal ? ', our own visits included' : '');
+    var k = $('kpis'); k.textContent = '';
+    k.appendChild(kpi('Page visitors', t.visitors, fmt(t.pageVisits) + ' page visits'));
+    k.appendChild(kpi('Visits from ads', t.adVisits, pct(t.adVisits, t.pageVisits) + ' of page visits'));
+    k.appendChild(kpi('Demos created', t.demosCreated, fmt(t.signups) + ' from the public pages'));
+    k.appendChild(kpi('Demo page visits', t.demoVisits, ''));
+    k.appendChild(kpi('Conversations', t.conversations, t.conversations ? fmt(t.userMessages) + ' visitor messages, ' + pct(t.oneMessageConversations, t.conversations) + ' with one message' : ''));
+
+    var note = $('since-note');
+    if (!d.trackingSince) { note.hidden = false; note.textContent = 'Page and demo visits are counted from the moment this page went live - none recorded yet. Demos created and conversations go back further.'; }
+    else if (d.trackingSince.slice(0, 10) > d.from) { note.hidden = false; note.textContent = 'Page and demo visits are counted since ' + dayLabel(d.trackingSince.slice(0, 10)) + '; earlier days show none. Demos created and conversations go back further.'; }
+    else note.hidden = true;
+
+    var lg = $('src-legend'); lg.textContent = '';
+    SRC.forEach(function (s) { var i = el('i'); i.style.background = s.color; lg.appendChild(el('span', {}, [i, s.label])); });
+    bars($('chart-visits'), d.daily, SRC.map(function (s) { return { label: s.label, color: s.color, v: function (x) { return x.visits[s.key]; } }; }));
+    table($('table-visits'), d.daily.slice().reverse(), [{ h: 'Day', v: function (r) { return dayLabel(r.day); } }].concat(SRC.map(function (s) { return { h: s.label, num: 1, v: function (r) { return fmt(r.visits[s.key]); } }; })).concat([{ h: 'Visitors', num: 1, v: function (r) { return fmt(r.visitors); } }]));
+
+    table($('sources'), d.sources.filter(function (s) { return s.visits || s.signups; }), [
+      { h: 'Source', v: function (r) { return srcCell(r.source); } },
+      { h: 'Visits', num: 1, v: function (r) { return fmt(r.visits); } },
+      { h: 'Visitors', num: 1, v: function (r) { return fmt(r.visitors); } },
+      { h: 'Demo opened', num: 1, v: function (r) { return fmt(r.demoViewers); } },
+      { h: 'Demo created', num: 1, v: function (r) { return fmt(r.signups) + (r.visitors ? ' (' + pct(r.signups, r.visitors) + ')' : ''); } }
+    ], 'No page visits recorded in this period.');
+    table($('campaigns'), d.campaigns, [
+      { h: 'Source', v: function (r) { return srcCell(r.source); } },
+      { h: 'Campaign / site', wrap: 1, v: function (r) { return r.campaign || '(no utm_campaign)'; } },
+      { h: 'Visits', num: 1, v: function (r) { return fmt(r.visits); } },
+      { h: 'Visitors', num: 1, v: function (r) { return fmt(r.visitors); } },
+      { h: 'Demo created', num: 1, v: function (r) { return fmt(r.signups); } }
+    ], 'No ad or referral visits in this period.');
+
+    var one = function (label, f) { return [{ label: label, color: 'var(--s-meta)', v: f }]; };
+    bars($('chart-demos'), d.daily, one('Demos created', function (x) { return x.demosCreated; }));
+    bars($('chart-demovisits'), d.daily, one('Demo page visits', function (x) { return x.demoVisits; }));
+    bars($('chart-chats'), d.daily, one('Conversations', function (x) { return x.conversations; }));
+
+    table($('creators'), d.demos.creators, [{ h: 'E-mail', wrap: 1, v: function (r) { return r.email || '(none)'; } }, { h: 'Demos', num: 1, v: function (r) { return fmt(r.count); } }]);
+    table($('topdemos'), d.topDemos, [{ h: 'Demo', v: function (r) { return el('a', { href: '/demo/' + encodeURIComponent(r.tenantId), target: '_blank', rel: 'noopener', text: r.tenantId }); } }, { h: 'Visits', num: 1, v: function (r) { return fmt(r.visits); } }, { h: 'Visitors', num: 1, v: function (r) { return fmt(r.visitors); } }]);
+    var st = Object.keys(d.demos.statusTotals).map(function (s) { return { status: s, n: d.demos.statusTotals[s] }; }).sort(function (a, b) { return b.n - a.n; });
+    table($('statuses'), st, [{ h: 'Status', v: function (r) { return r.status; } }, { h: 'Demos', num: 1, v: function (r) { return fmt(r.n); } }, { h: 'Share', num: 1, v: function (r) { return pct(r.n, d.demos.totalRegistered); } }]);
+    table($('recent'), d.demos.recent, [
+      { h: 'Created', v: function (r) { return new Date(r.createdAt).toLocaleString('en-GB', { timeZone: 'Europe/Warsaw', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); } },
+      { h: 'Demo', v: function (r) { return el('a', { href: '/demo/' + encodeURIComponent(r.id), target: '_blank', rel: 'noopener', text: r.domain || r.id }); } },
+      { h: 'E-mail', v: function (r) { return r.email || ''; } },
+      { h: 'Status', v: function (r) { return el('span', { class: 'pill', text: r.status }); } },
+      { h: 'Knowledge chunks', num: 1, v: function (r) { return fmt(r.chunks); } }
+    ]);
+    table($('chat-tenants'), d.chat.tenants, [{ h: 'Business', v: function (r) { return r.domain; } }, { h: 'Conversations', num: 1, v: function (r) { return fmt(r.conversations); } }, { h: 'Visitor messages', num: 1, v: function (r) { return fmt(r.userMessages); } }], 'No conversations in this period.');
+  }
+
+  function load() {
+    [].forEach.call($('range').children, function (b) { b.setAttribute('aria-pressed', String(Number(b.dataset.d) === state.days)); });
+    var h = {}; if (secret()) h['X-Admin-Secret'] = secret();
+    return fetch('/api/admin/stats?days=' + state.days + (state.internal ? '&internal=1' : ''), { headers: h, credentials: 'same-origin' }).then(function (r) {
+      if (r.status === 403) { $('app').hidden = true; $('login').hidden = false; if (secret()) { $('login-err').hidden = false; $('login-err').textContent = 'That secret was not accepted.'; } return null; }
+      return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || 'Request failed'); return j; });
+    }).then(function (d) {
+      if (!d) return;
+      $('login').hidden = true; $('app').hidden = false; $('err').hidden = true;
+      render(d);
+    }).catch(function (e) { $('app').hidden = false; $('err').hidden = false; $('err').textContent = 'Could not load the statistics: ' + e.message; });
+  }
+
+  $('range').addEventListener('click', function (e) { var d = e.target && e.target.dataset && e.target.dataset.d; if (d) { state.days = Number(d); load(); } });
+  $('internal').addEventListener('change', function (e) { state.internal = e.target.checked; load(); });
+  $('login-form').addEventListener('submit', function (e) { e.preventDefault(); try { sessionStorage.setItem('whisp-admin', $('secret').value.trim()); } catch (x) {} load(); });
+  load();
+})();
+</script>
+</body>
+</html>

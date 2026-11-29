@@ -94,6 +94,7 @@ import { attachVoiceRelayWS } from "../src/voice/conversation-relay.js";
 import { mintRelayToken } from "../src/voice/relay-token.js";
 import { jevAsk, jevHealth } from "../src/llm/jev.js";
 import { clientIp } from "../src/security/client-ip.js";
+import { recordVisit, siteStats, type VisitKind } from "../src/analytics/site-visits.js";
 import { ecosystemOf } from "../src/ecosystem/ask.js";
 import { verifiedHistory, signAssistant } from "../src/security/history-sig.js";
 import { budgetBefore, budgetAfter, setBudgetAlert } from "../src/security/budget.js";
@@ -341,10 +342,23 @@ setInterval(() => { const now = Date.now(); for (const [k, e] of authAttemptMap)
 
 // --- Public routes ---
 
+// Traffic log for /admin/stats (src/analytics/site-visits.ts): fire-and-forget, never delays or breaks the page.
+// "Internal" = us: an admin request, the demo-pass browser, a probe, an exempt IP.
+function trackVisit(req: express.Request, kind: VisitKind, path: string, tenantId?: string): void {
+  const ip = clientIp(req);
+  const internal = adminOk(req) || demoPassOk(req) || !!req.headers["x-whisp-probe"] || (req.query as any)?.probe === "1"
+    || (process.env.QUOTA_EXEMPT_IPS || "79.184.118.71").split(",").map((x) => x.trim()).includes(ip) || ip.startsWith("127.");
+  void recordVisit({
+    kind, path, tenantId, query: req.query as Record<string, unknown>, referer: String(req.headers["referer"] || ""),
+    host: req.get("host") || "whisp.so", ip, ua: String(req.headers["user-agent"] || ""), internal, salt: ADMIN_SECRET,
+  });
+}
+
 // Landing page
-app.get("/", (_, res) => {
+app.get("/", (req, res) => {
   const landingPath = resolve(__dirname, "../public/landing/index.html");
   if (existsSync(landingPath)) {
+    trackVisit(req, "page", "/");
     res.sendFile(landingPath);
   } else {
     res.json({ status: "ok", service: "website-context multi-tenant" });
@@ -352,7 +366,8 @@ app.get("/", (_, res) => {
 });
 
 // Claim page — "Your website already has a chatbot"
-app.get("/claim", (_, res) => {
+app.get("/claim", (req, res) => {
+  trackVisit(req, "page", "/claim");
   res.sendFile(resolve(__dirname, "../public/claim/index.html"));
 });
 
@@ -746,6 +761,7 @@ app.get("/demo/:tenantId", async (req, res) => {
   });
   if (DEMO_VISITS.length > DEMO_VISITS_MAX) DEMO_VISITS.shift();
   demoVisitsDirty = true;
+  trackVisit(req, "demo", `/demo/${tenant.id}`, tenant.id);
   console.log(`[demo-visit] ${tenant.domain} from ${clientIp(req)}`);
   const visitIp = clientIp(req);
   // Filter scanner IPs (AWS, Azure, Google Cloud) and internal IPs
@@ -1016,6 +1032,7 @@ app.post("/api/tenants", (req, res) => {
 
   try {
     const tenant = createTenant(email, siteUrl);
+    trackVisit(req, "signup", "/api/tenants", tenant.id);
 
     // Generate API key
     const apiKey = generateApiKey();
@@ -1099,6 +1116,7 @@ app.post("/api/onboard-demo", async (req, res) => {
       res.json({ building: true, tenantId: existing.id }); return;
     }
     const tenant = createTenant(email, origin);
+    trackVisit(req, "signup", "/api/onboard-demo", tenant.id);
     worker.enqueue(tenant.id, origin, MAX_PAGES);
     console.log(`[onboard-demo] queued scrape for ${tenant.id} (${domain}) -> notify ${email}`);
     res.status(201).json({ building: true, tenantId: tenant.id });
@@ -1120,6 +1138,7 @@ app.post("/api/interview/start", async (req, res) => {
   if (businessName.length < 2) { res.status(400).json({ error: "Podaj nazwę firmy." }); return; }
   try {
     const tenant = createManualTenant(email, businessName);
+    trackVisit(req, "signup", "/api/interview/start", tenant.id);
     const step = await nextInterviewQuestion(businessName, []);
     // The interview's key: only whoever started it can feed (and so overwrite) this tenant's knowledge.
     res.status(201).json({ tenantId: tenant.id, token: mintEditToken(tenant.id), businessName: tenant.brandName, question: step.question || "Czym zajmuje się Twoja firma i co oferujecie klientom?" });
@@ -2103,7 +2122,8 @@ app.get("/dashboard", (_, res) => {
 });
 
 // Interview-based onboarding for businesses with no website (FB-only, phone-only).
-app.get("/build", (_, res) => {
+app.get("/build", (req, res) => {
+  trackVisit(req, "page", "/build");
   res.sendFile(resolve(__dirname, "../public/build.html"));
 });
 
@@ -3768,6 +3788,22 @@ app.get("/api/admin/tenants", (req, res) => {
     id: t.id, domain: t.domain, email: t.email, status: t.status, chunksCount: t.chunksCount,
   }));
   res.json(tenants);
+});
+
+// Traffic statistics page: ads / page visits, demos, conversations. The page is a static shell; its numbers
+// need the admin secret (header) or the demo-pass cookie of this browser (read-only, same-origin).
+app.get("/admin/stats", (_, res) => {
+  res.set("X-Robots-Tag", "noindex").sendFile(resolve(__dirname, "../public/admin-stats.html"));
+});
+app.get("/api/admin/stats", async (req, res) => {
+  if (!adminOk(req) && !demoPassOk(req)) return res.status(403).json({ error: "Forbidden" });
+  const days = Math.min(Math.max(parseInt(req.query.days as string) || 30, 1), 90);
+  try {
+    const tenants = listTenants().map((t: any) => ({ id: t.id, domain: t.domain, email: t.email, status: t.status, chunksCount: t.chunksCount, createdAt: t.createdAt }));
+    res.set("Cache-Control", "no-store").json(await siteStats(days, req.query.internal === "1", tenants));
+  } catch (e: any) {
+    res.status(502).json({ error: `Statistics not available: ${String(e?.message || e).slice(0, 160)}` });
+  }
 });
 
 // Admin demo visits
