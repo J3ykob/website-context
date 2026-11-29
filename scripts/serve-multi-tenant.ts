@@ -3800,7 +3800,9 @@ app.get("/api/admin/stats", async (req, res) => {
   const days = Math.min(Math.max(parseInt(req.query.days as string) || 30, 1), 90);
   try {
     const tenants = listTenants().map((t: any) => ({ id: t.id, domain: t.domain, email: t.email, status: t.status, chunksCount: t.chunksCount, createdAt: t.createdAt }));
-    res.set("Cache-Control", "no-store").json(await siteStats(days, req.query.internal === "1", tenants));
+    const stats = await siteStats(days, req.query.internal === "1", tenants);
+    const ads = await (await import("../src/analytics/meta-ads.js")).metaAds(stats.from, stats.to);
+    res.set("Cache-Control", "no-store").json({ ...stats, ads });
   } catch (e: any) {
     res.status(502).json({ error: `Statistics not available: ${String(e?.message || e).slice(0, 160)}` });
   }

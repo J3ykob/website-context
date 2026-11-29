@@ -114,7 +114,18 @@ a { color: var(--text); }
       <div class="card"><h3>From visit to demo, by source</h3><p class="sub">A visitor counts under the source of their first page visit that day.</p><div class="scroll" id="sources"></div></div>
       <div class="card"><h3>Campaigns and referring sites</h3><p class="sub">The utm_campaign of the ad link, or the site that linked to us.</p><div class="scroll" id="campaigns"></div></div>
     </div>
-    <p class="note">Ad spend, impressions and clicks are in Meta Ads Manager - this page shows what happened after the click, for everyone (also visitors who declined the Meta Pixel). Put <code>utm_campaign</code> in each ad's link to see campaigns apart.</p>
+    <p class="note">Visits are counted on our server for everyone (also visitors who declined the Meta Pixel). Put <code>utm_campaign</code> in each ad's link, set to the campaign's name in Meta, to see campaigns apart and line them up with the spend below.</p>
+
+    <h2>Meta ads</h2>
+    <p class="note" id="ads-note" hidden></p>
+    <div id="ads" hidden>
+      <div class="kpis" id="ads-kpis" style="margin-top:0"></div>
+      <div class="grid2">
+        <div class="card"><h3 id="ads-chart-title">Spend per day</h3><p class="sub">From Meta, by the ad account's days.</p><div class="chart" id="chart-spend"></div></div>
+        <div class="card"><h3>Link clicks per day</h3><p class="sub">Clicks on the ad's link, as Meta counts them.</p><div class="chart" id="chart-clicks"></div></div>
+      </div>
+      <div class="card block" style="margin-top:12px"><h3>Campaigns</h3><p class="sub">Spend and clicks from Meta; visits and demos from our own count, for a campaign whose name equals the link's utm_campaign.</p><div class="scroll" id="ads-campaigns"></div></div>
+    </div>
 
     <h2>Demos</h2>
     <div class="grid2">
@@ -185,7 +196,7 @@ a { color: var(--text); }
     var totals = daily.map(function (d) { return series.reduce(function (a, s) { return a + s.v(d); }, 0); });
     var max = Math.max.apply(null, totals.concat([0]));
     if (!max) { target.appendChild(el('p', { class: 'empty', text: 'Nothing in this period.' })); return; }
-    var step = Math.max(1, Math.ceil(max / 4)); var top = step * Math.ceil(max / step);
+    var step = Math.max(1, Math.ceil(max / 4)); var top = step * Math.ceil(max / step); var num = function (v) { return Number.isInteger(v) ? fmt(v) : v.toFixed(2); };
     var s = svg('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': 'Daily bar chart, ' + series.map(function (x) { return x.label; }).join(', ') });
     var ph = H - T - B, slot = (W - L - R) / n, bw = Math.max(2, Math.min(28, slot - 2));
     for (var g = 0; g <= top; g += step) {
@@ -218,7 +229,7 @@ a { color: var(--text); }
         series.forEach(function (q) {
           if (series.length > 1 && !q.v(d)) return;
           var dot = el('i', { class: 'dot' }); dot.style.background = q.color;
-          tip.appendChild(el('div', {}, [el('span', {}, [dot, q.label]), el('span', { text: fmt(q.v(d)) })]));
+          tip.appendChild(el('div', {}, [el('span', {}, [dot, q.label]), el('span', { text: num(q.v(d)) })]));
         });
         if (series.length > 1) tip.appendChild(el('div', {}, [el('span', { text: 'Total' }), el('span', { text: fmt(totals[i]) })]));
         tip.hidden = false;
@@ -271,6 +282,7 @@ a { color: var(--text); }
       { h: 'Demo created', num: 1, v: function (r) { return fmt(r.signups); } }
     ], 'No ad or referral visits in this period.');
 
+    renderAds(d);
     var one = function (label, f) { return [{ label: label, color: 'var(--s-meta)', v: f }]; };
     bars($('chart-demos'), d.daily, one('Demos created', function (x) { return x.demosCreated; }));
     bars($('chart-demovisits'), d.daily, one('Demo page visits', function (x) { return x.demoVisits; }));
@@ -288,6 +300,37 @@ a { color: var(--text); }
       { h: 'Knowledge chunks', num: 1, v: function (r) { return fmt(r.chunks); } }
     ]);
     table($('chat-tenants'), d.chat.tenants, [{ h: 'Business', v: function (r) { return r.domain; } }, { h: 'Conversations', num: 1, v: function (r) { return fmt(r.conversations); } }, { h: 'Visitor messages', num: 1, v: function (r) { return fmt(r.userMessages); } }], 'No conversations in this period.');
+  }
+
+  function money(n, cur) { return Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + (cur ? ' ' + cur : ''); }
+  function kpiText(label, text, detail) { var k = kpi(label, 0, detail); k.querySelector('.n').textContent = text; return k; }
+  function renderAds(d) {
+    var a = d.ads || { configured: false }, note = $('ads-note'), box = $('ads');
+    if (!a.configured) { box.hidden = true; note.hidden = false; note.textContent = 'Not connected yet: set META_ADS_TOKEN and META_AD_ACCOUNT_ID on the server to see spend, impressions and clicks here.'; return; }
+    if (a.error) { box.hidden = true; note.hidden = false; note.textContent = 'Meta did not return the ad numbers: ' + a.error; return; }
+    note.hidden = true; box.hidden = false;
+    var t = a.totals, cur = a.currency, signups = d.sources.filter(function (s) { return s.source === 'meta'; })[0].signups;
+    var k = $('ads-kpis'); k.textContent = '';
+    k.appendChild(kpiText('Spend', money(t.spend, cur), ''));
+    k.appendChild(kpi('Impressions', t.impressions, ''));
+    k.appendChild(kpi('Link clicks', t.clicks, t.impressions ? (100 * t.clicks / t.impressions).toFixed(2) + '% of impressions' : ''));
+    k.appendChild(kpiText('Cost per click', t.clicks ? money(t.spend / t.clicks, cur) : '-', ''));
+    k.appendChild(kpiText('Cost per demo created', signups ? money(t.spend / signups, cur) : '-', fmt(signups) + ' demos created by Meta visitors'));
+    $('ads-chart-title').textContent = 'Spend per day' + (cur ? ' (' + cur + ')' : '');
+    var byDay = {}; a.daily.forEach(function (x) { byDay[x.day] = x; });
+    var get = function (f) { return function (x) { return byDay[x.day] ? byDay[x.day][f] : 0; }; };
+    bars($('chart-spend'), d.daily, [{ label: 'Spend', color: 'var(--s-meta)', v: get('spend') }]);
+    bars($('chart-clicks'), d.daily, [{ label: 'Link clicks', color: 'var(--s-meta)', v: get('clicks') }]);
+    var site = {}; d.campaigns.forEach(function (c) { if (c.source === 'meta') site[c.campaign] = c; });
+    table($('ads-campaigns'), a.campaigns, [
+      { h: 'Campaign', wrap: 1, v: function (r) { return r.name || '(no name)'; } },
+      { h: 'Spend', num: 1, v: function (r) { return money(r.spend, cur); } },
+      { h: 'Impressions', num: 1, v: function (r) { return fmt(r.impressions); } },
+      { h: 'Link clicks', num: 1, v: function (r) { return fmt(r.clicks); } },
+      { h: 'Cost per click', num: 1, v: function (r) { return r.clicks ? money(r.spend / r.clicks, cur) : '-'; } },
+      { h: 'Visits on site', num: 1, v: function (r) { return site[r.name] ? fmt(site[r.name].visits) : '-'; } },
+      { h: 'Demos created', num: 1, v: function (r) { return site[r.name] ? fmt(site[r.name].signups) : '-'; } }
+    ], 'No campaigns ran in this period.');
   }
 
   function load() {
