@@ -26,7 +26,7 @@ import { getQuickJS, shouldInterruptAfterDeadline } from "quickjs-emscripten";
 import { countInputs, readingsOf, todayLine, type TimeUnit } from "./quantity.js";
 
 export interface InputSpec { name: string; meaning: string; type: "number" | "boolean" | "choice" | "date" | "text"; unit?: string; options?: string[] }
-export interface CatalogItem { id: string; name: string; inputs: InputSpec[]; note?: string }
+export interface CatalogItem { id: string; name: string; inputs: InputSpec[]; note?: string; /** a charge or condition of the whole order that quote() may add by itself */ order?: boolean }
 export interface Catalog { business: string; currency: string; shared: InputSpec[]; items: CatalogItem[] }
 export interface Request { context: Record<string, unknown>; lines: { item: string; inputs: Record<string, unknown>; need?: string }[] }
 export interface QuoteLine { item: string; status: "price" | "range" | "needs" | "on_request" | "not_offered" | "included"; amount?: number; min?: number; max?: number | null; needs?: string[]; note?: string; need?: string; alternative?: boolean }
@@ -83,10 +83,12 @@ export async function run(code: string, fn: "needs" | "quote" | "catalog", arg: 
 const GENERATE = `You turn a business's own web pages into its quoting program - how it prices what it offers, as code.
 Write ONE JavaScript program (no imports, no I/O, pure functions) that defines:
 
-const catalog = { business, currency, shared: [InputSpec], items: [{ id, name, inputs: [InputSpec], note }] };
+const catalog = { business, currency, shared: [InputSpec], items: [{ id, name, inputs: [InputSpec], note, order? }] };
   // InputSpec = { name, meaning, type: "number"|"boolean"|"choice"|"date"|"text", unit?, options? }
   // shared = inputs that apply to the whole order (date, venue distance, number of guests...)
   // items = every product or service the pages offer, each with the inputs ITS price needs (none for a fixed price)
+  // order: true on an item that is a charge or condition of the WHOLE order, not a product - delivery, travel to the
+  //   customer, a deposit, a minimum-order surcharge. Every line quote() adds by itself is such an item.
 function needs(request) -> [{ item, missing: [input names] }]   // what is still missing for each line
 function quote(request) -> { lines: [QuoteLine], total, rules }
   // request = { context: {shared input values}, lines: [{ item: id, inputs: {...} }] }
@@ -319,7 +321,7 @@ const PART_CHARS = 40000; // page text per part (one generation call)
 // No cap on parts by default (owner 2026-11-02: capped builds left 15-19 offer items out of the model);
 // PRICING_MAX_PARTS sets one.
 const MAX_PARTS = () => Number(process.env.PRICING_MAX_PARTS) || Infinity;
-export interface PricingBusiness { tenantId: string; /** "knowledge": built from the knowledge catalogue, hash = knowledgeHash; absent: from the scrape's offer pages, hash = pagesHash */ from?: "knowledge"; hash: string; builtAt: string; model: string; parts: PricingModel[]; costUsd: number; missing: string[]; failed?: string[] }
+export interface PricingBusiness { tenantId: string; /** "knowledge": built from the knowledge catalogue, hash = knowledgeHash; absent: from the scrape's offer pages, hash = pagesHash */ from?: "knowledge"; hash: string; builtAt: string; model: string; parts: PricingModel[]; /** the same order item in several parts, as "<part>:<id>" - the one that quotes it first (mergeOrderItems) */ same?: string[][]; costUsd: number; missing: string[]; failed?: string[] }
 
 /** The generation model with reasoning on (one-off per business; OpenRouter, pinned to the model's maker). */
 export function reasonedLlm(model: string, usage?: { usd: number }): Llm {
@@ -442,7 +444,8 @@ export async function buildBusiness(tenantId: string, business: string, offerPag
   }
   const built = slots.filter((x): x is PricingModel => !!x);
   console.log(`[pricing] ${tenantId}: ${built.length} part(s), ${built.reduce((n, p) => n + p.catalog.items.length, 0)} items, checks ${built.reduce((n, p) => n + (p.verified?.agreed || 0), 0)}/${built.reduce((n, p) => n + (p.verified?.cases || 0), 0)}, missing ${missing.length}, $${usage.usd.toFixed(2)}`);
-  return { tenantId, ...(opts.from ? { from: opts.from } : {}), hash, builtAt: new Date().toISOString(), model, parts: built, costUsd: usage.usd, missing, failed };
+  const merged = await mergeOrderItems(built).catch(() => undefined);
+  return { tenantId, ...(opts.from ? { from: opts.from } : {}), ...(merged ? { same: merged } : {}), hash, builtAt: new Date().toISOString(), model, parts: built, costUsd: usage.usd, missing, failed };
 }
 
 /**
@@ -473,6 +476,47 @@ export function ownersOf(pb: PricingBusiness): Promise<Map<string, number>> {
   return p;
 }
 
+/**
+ * The one step that makes separately built parts one model: which of their order items are the same thing.
+ *
+ * Parts are generated on their own, so each names the order's charges itself - "delivery" / "dostawa", "Dojazd do
+ * klientki" / "Dojazd na terenie Warszawy" - and each adds its own to a quote: a fee counted twice (sweet_home_pl
+ * 229 zł for 209,50; angelikasolecka_pl 500 zł for 400). Three layers answered that one at a time (shared ids told to
+ * later parts, lines that read alike dropped, Jev asked while quoting); this reads it once, when the model is built:
+ * - the candidates are the items a part marks `order` (the contract: every line quote() adds itself is one) and the
+ *   items of the rules part, whose ids the other parts were told;
+ * - the same id is the same item; another id is Jev's reading against one member of each class so far (>= 0.5);
+ * - in a class, the member whose program gives it an amount with nothing asked comes first: it is the one quoted and
+ *   the one the reader sees.
+ * undefined when Jev did not answer (the model then quotes as models without it: sameCharge while quoting).
+ */
+export async function mergeOrderItems(parts: PricingModel[]): Promise<string[][] | undefined> {
+  const told = new Set(parts.flatMap((p) => p.order || []));
+  const members = parts.flatMap((p, k) => (p.catalog.items || []).filter((i) => i.order === true || told.has(i.id)).map((i) => ({ k, i })));
+  if (members.length < 2) return [];
+  const text = (m: { i: CatalogItem }) => `${m.i.name}${m.i.note ? ` - ${String(m.i.note).slice(0, 300)}` : ""}`;
+  const classes: (typeof members)[] = [];
+  const { jevAsk } = await import("../llm/jev.js");
+  for (const m of members) {
+    let c = classes.find((cl) => cl.some((x) => x.i.id === m.i.id));
+    if (!c && classes.length) {
+      const ans = await jevAsk({ added: text(m), others: classes.map((cl) => text(cl[0])) }, Object.fromEntries(classes.map((_, n) => [`s${n}`, { type: "noul" as const, instructions: SAME_CHARGE(n) }])), 8000).catch(() => null);
+      if (!ans) return undefined;
+      const best = classes.map((_, n) => ((((ans as any)[`s${n}`]?.noul) as number) ?? 0)).reduce((b, p, n, all) => (p >= 0.5 && p > (b < 0 ? 0 : all[b]) ? n : b), -1);
+      c = best >= 0 ? classes[best] : undefined;
+    }
+    if (c) { if (!c.some((x) => x.k === m.k && x.i.id === m.i.id)) c.push(m); } else classes.push([m]);
+  }
+  const GIVES = new Set(["price", "range", "needs", "included"]);
+  const out: string[][] = [];
+  for (const cl of classes.filter((c) => c.length > 1)) {
+    const gives = await Promise.all(cl.map(async (m) => { const q = (await run(parts[m.k].code, "quote", { context: {}, lines: [{ item: m.i.id, inputs: {} }] }, 2000).catch(() => null)) as Quote | null; return !!q?.lines?.some((l) => l.item === m.i.id && GIVES.has(l.status)); }));
+    out.push([...cl.filter((_, n) => gives[n]), ...cl.filter((_, n) => !gives[n])].map((m) => `${m.k}:${m.i.id}`));
+  }
+  return out;
+}
+const SAME_CHARGE = (k: number) => `Are \`added\` and \`others[${k}]\` one and the same charge of this business under two names (for example the travel to the customer, the delivery, a deposit) - so that an order is charged it once, not once for each?`;
+
 /** For each of `others`: is it the same charge as the added line `a`, under another name? Jev, remembered per pair of
  *  items for the loaded model; no answer = not the same (both stay). */
 const sameMemo = new WeakMap<PricingBusiness, Map<string, boolean>>();
@@ -485,7 +529,7 @@ async function sameCharge(pb: PricingBusiness, a: QuoteLine, ka: number, others:
   const ask = others.filter((o) => !memo!.has(key(o)));
   if (ask.length) {
     const { jevAsk } = await import("../llm/jev.js");
-    const ans = await jevAsk({ added: text(a.item, ka), others: ask.map((o) => text(o.line.item, o.part)) }, Object.fromEntries(ask.map((_, k) => [`s${k}`, { type: "noul" as const, instructions: `Are \`added\` and \`others[${k}]\` one and the same charge of this business under two names (for example the travel to the customer, the delivery, a deposit) - so that an order is charged it once, not once for each?` }])), 8000).catch(() => null);
+    const ans = await jevAsk({ added: text(a.item, ka), others: ask.map((o) => text(o.line.item, o.part)) }, Object.fromEntries(ask.map((_, k) => [`s${k}`, { type: "noul" as const, instructions: SAME_CHARGE(k) }])), 8000).catch(() => null);
     if (ans) ask.forEach((o, k) => memo!.set(key(o), ((((ans as any)[`s${k}`]?.noul) as number) ?? 0) >= 0.5));
   }
   return others.map((o) => memo!.get(key(o)) === true);
@@ -516,6 +560,15 @@ export async function quoteBusiness(pb: PricingBusiness, request: Request): Prom
     }
     rules.push(...(q.rules || []));
   }
+  const partOf = (l: QuoteLine) => added.get(l) ?? owner.get(l.item) ?? -1;
+  if (pb.same) {
+    // The model knows which order items are one (mergeOrderItems, read once at the build): a line a part added itself
+    // goes when the quote already has a line of its class - asked for, or added by an earlier part. Structure only.
+    const cls = new Map(pb.same.flatMap((c, n) => c.map((key) => [key, n] as const)));
+    const of = (l: QuoteLine) => cls.get(`${partOf(l)}:${l.item}`);
+    for (const a of [...added.keys()]) if (of(a) !== undefined && lines.some((x) => x !== a && of(x) === of(a) && (!added.has(x) || lines.indexOf(x) < lines.indexOf(a)))) lines.splice(lines.indexOf(a), 1);
+  } else {
+  // Models built before the merge step (no `same`): the two layers below, the second a Jev call while quoting.
   // The same charge under another id: a part without the other parts' ids names it itself (Angelika Solecka's part
   // from her booking page has its own "Dojazd do klientki"). The reply's lines are one per name, status and amounts
   // (renderQuote); the total counted both - 300 zł + 100 zł travel came to 500 zł (2026-11-25). An added line that
@@ -527,11 +580,11 @@ export async function quoteBusiness(pb: PricingBusiness, request: Request): Prom
   // the reader asked for "Dojazd na terenie Warszawy" of the part built from her booking page - 300 + 100 + 100 = 500 zł
   // in 2 of 2 replies (2026-11-26). Whether two differently named lines are one charge is a reading (Jev, once per
   // pair of items and model): only for a line a part added itself, against the amount lines of other parts.
-  const partOf = (l: QuoteLine) => added.get(l) ?? owner.get(l.item) ?? -1;
   const AMOUNT = new Set(["price", "range", "included"]);
   for (const a of [...added.keys()].filter((l) => AMOUNT.has(l.status))) {
     const others = lines.filter((x) => x !== a && AMOUNT.has(x.status) && partOf(x) !== partOf(a) && (!added.has(x) || lines.indexOf(x) < lines.indexOf(a)));
     if (others.length && (await sameCharge(pb, a, partOf(a), others.map((x) => ({ line: x, part: partOf(x) })))).some(Boolean)) lines.splice(lines.indexOf(a), 1);
+  }
   }
   for (const l of request.lines) if (!lines.some((x) => x.item === l.item)) lines.push({ item: l.item, status: "not_offered", need: l.need });
   // One line per need in the total: the cheapest priced alternative (by its lower amount).
@@ -554,7 +607,11 @@ export const catalogOf = (pb: PricingBusiness): Catalog => ({ business: pb.parts
 /** The same with an item several parts have given once, as the part that quotes it describes it (its inputs). */
 export async function catalogFor(pb: PricingBusiness): Promise<Catalog> {
   const owner = await ownersOf(pb), seen = new Set<string>();
-  const items = pb.parts.flatMap((p, k) => (p.catalog.items || []).filter((i) => owner.get(i.id) === k && !seen.has(i.id) && !!seen.add(i.id)));
+  // Of the order items that are one thing (pb.same), the reader sees the first of the class only: shown two travel
+  // items it asked for one in one run and the other in the next.
+  const idOf = (key: string) => key.slice(key.indexOf(":") + 1);
+  const hidden = new Set((pb.same || []).flatMap((c) => c.map(idOf).filter((id) => id !== idOf(c[0]))));
+  const items = pb.parts.flatMap((p, k) => (p.catalog.items || []).filter((i) => owner.get(i.id) === k && !hidden.has(i.id) && !seen.has(i.id) && !!seen.add(i.id)));
   return { ...catalogOf(pb), items };
 }
 

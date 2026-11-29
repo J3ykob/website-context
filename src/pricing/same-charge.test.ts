@@ -45,3 +45,27 @@ describe("the same charge under another id and another name", () => {
     jev.down = false;
   });
 });
+
+describe("the order items of separately built parts, merged once at the build", () => {
+  const flagged = (): PricingBusiness => { const m = pb(); m.parts[0].catalog.items[1].order = true; m.parts[1].catalog.items[0].order = true; return m; };
+  it("the build reads which of them are one thing; the one that quotes it comes first", async () => {
+    const { mergeOrderItems } = await import("./model.js");
+    expect(await mergeOrderItems(flagged().parts)).toEqual([["0:dojazd", "1:dojazd_warszawa"]]);
+  });
+  it("quoting then needs no reading: the added charge goes by its class, and the reader sees one travel item", async () => {
+    const { mergeOrderItems, catalogFor } = await import("./model.js");
+    const model = flagged(); model.same = await mergeOrderItems(model.parts);
+    jev.calls = 0;
+    const q = await quoteBusiness(model, { context: { travel: true }, lines: [{ item: "makijaz", inputs: {} }, { item: "dojazd_warszawa", inputs: {} }] });
+    expect(q.total).toEqual({ min: 400, max: 400 });
+    expect(jev.calls).toBe(0);
+    expect((await catalogFor(model)).items.map((i) => i.id)).toEqual(["makijaz", "dojazd", "kepki"]);
+  });
+  it("an item no part marks as the order's is left alone; Jev not answering leaves the model without the merge", async () => {
+    const { mergeOrderItems } = await import("./model.js");
+    expect(await mergeOrderItems(pb().parts)).toEqual([]);
+    jev.down = true;
+    expect(await mergeOrderItems(flagged().parts)).toBeUndefined();
+    jev.down = false;
+  });
+});
