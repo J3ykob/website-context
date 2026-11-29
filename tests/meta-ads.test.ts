@@ -24,7 +24,7 @@ describe("meta ads", () => {
     const s = await metaAds("2026-11-28", "2026-11-29", { META_ADS_TOKEN: "tok", META_AD_ACCOUNT_ID: "act_123" }, ok);
     expect(s.totals.spend).toBe(17.35);
     expect(seen.map((x) => x.auth)).toEqual(["Bearer tok", "Bearer tok"]);
-    expect(seen[0].url).toContain("/act_123/insights?");
+    expect(seen[0].url).toContain("graph.facebook.com/v27.0/act_123/insights?");
     expect(seen[0].url).not.toContain("tok");
     const bad = (async () => new Response(JSON.stringify({ error: { message: "Error validating access token" } }), { status: 400 })) as typeof fetch;
     const f = await metaAds("2026-10-01", "2026-10-02", { META_ADS_TOKEN: "tok", META_AD_ACCOUNT_ID: "123" }, bad);

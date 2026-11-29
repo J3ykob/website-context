@@ -4,6 +4,8 @@
  *
  * Env: META_ADS_TOKEN (a token with ads_read on the account - a system user's token does not expire),
  *      META_AD_ACCOUNT_ID (digits, with or without "act_"). Unset = the page says how to set it up.
+ *      META_API_VERSION (default v27.0): Meta refuses ad calls without a current version
+ *      ("(#2635) You are calling a deprecated version of the Ads API", seen 2026-11-29 on an unversioned call).
  * Days are the ad account's own days (its time zone in Meta - Europe/Warsaw for ours).
  */
 
@@ -52,7 +54,7 @@ export async function metaAds(from: string, to: string, e: Record<string, string
       level: "campaign", time_increment: "1", time_range: JSON.stringify({ since: from, until: to }),
       fields: "campaign_name,spend,impressions,inline_link_clicks,account_currency", limit: "500",
     });
-    let url: string | null = `https://graph.facebook.com/act_${account}/insights?${q}`;
+    let url: string | null = `https://graph.facebook.com/${(e.META_API_VERSION || "v27.0").trim()}/act_${account}/insights?${q}`;
     for (let page = 0; url && page < 20; page++) {
       // The token goes in a header, never in the URL (URLs end up in logs).
       const resp: Response = await fetchFn(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) });
