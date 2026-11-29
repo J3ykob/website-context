@@ -92,3 +92,14 @@ describe("a build that stops half-way", () => {
     expect(new Set(m.state.calls)).toEqual(new Set(["c"]));
   }, 20000);
 });
+
+describe("general terms from a page that is also an offer page", () => {
+  it("are still the rules part, built first", async () => {
+    const calls: string[] = [];
+    const gen: Llm = async (_s, user) => { calls.push(/#terms\n/.test(user.split("Its pages:")[1].slice(0, 200)) && !/page-\w/.test(user) ? "terms" : "page"); return "```js\nconst catalog = { business: 'x', currency: 'PLN', shared: [], items: [{ id: 'i" + calls.length + "', name: 'i', inputs: [] }] };\nfunction needs() { return []; }\nfunction quote(r) { return { lines: [], total: null, rules: [] }; }\n```"; };
+    const pb = await buildBusiness("t", "x", pages, [], "test", { gen, check: async () => '{"cases": []}' }, [{ url: pages[0].url, text: "deposit 30% " + "t ".repeat(300) }], { concurrency: 3 });
+    expect(calls[0]).toBe("terms");
+    expect(pb.parts).toHaveLength(4);
+    expect(pb.parts[0].source.startsWith(`### ${pages[0].url}#terms`)).toBe(true);
+  }, 20000);
+});

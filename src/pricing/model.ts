@@ -381,7 +381,10 @@ export async function buildBusiness(tenantId: string, business: string, offerPag
   const usage = { usd: 0 };
   const llm = llms?.gen || reasonedLlm(model, usage);
   const hash = opts.hash ?? pagesHash(model, offerPages);
-  const extra = terms.filter((t) => !offerPages.some((p) => p.url === t.url));
+  // A terms page that is also one of the offer's pages (it has FAQ or service passages too) still goes in as terms,
+  // under a key of its own: left out as "already there", aniatkaczyk_pl's booking terms were in one part only and
+  // no rules part was built (2026-11-29).
+  const extra = terms.map((t) => (offerPages.some((p) => p.url === t.url) ? { url: `${t.url}#terms`, text: t.text } : t));
   const pages = [...extra, ...offerPages];
   // Rules pages (terms, delivery, deposits, discounts that apply to every offer) go into every part.
   const { jevAsk } = await import("../llm/jev.js");
