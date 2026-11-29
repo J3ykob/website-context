@@ -40,6 +40,7 @@ const claude = (model: string): Llm => async (system, user) => {
 
 // The parts a running build has finished, kept on this machine until the whole model is stored.
 const PARTIAL = (id: string) => join(tmpdir(), `pricing-${id}.partial.json`);
+const SOURCE = (id: string) => join(tmpdir(), `pricing-${id}.source.json`);
 const ids = process.argv.slice(2);
 if (!ids.length) { console.error("Give tenant ids."); process.exit(1); }
 const { hydrateRegistry, getTenant } = await import("../src/multi-tenant/d1-registry.js");
@@ -49,7 +50,12 @@ const { loadOffer } = await import("../src/offer/store.js");
 for (const id of ids) {
   const t0 = Date.now();
   const MODEL = "claude-code:opus";
-  const src = await pricingSource(id, MODEL);
+  // The pages Jev picks differ a little from run to run (20, 21, 22 of aniatkaczyk_pl's): an unfinished build is
+  // resumed with the pages it started from, or none of its finished parts would match.
+  const fresh = await pricingSource(id, MODEL);
+  const begun: typeof fresh = existsSync(SOURCE(id)) ? JSON.parse(readFileSync(SOURCE(id), "utf-8")) : null;
+  const src = fresh && begun?.hash === fresh.hash ? begun : fresh;
+  if (src?.pages.length) writeFileSync(SOURCE(id), JSON.stringify(src));
   if (!src?.pages.length) { console.log(`${id}: no offer pages in its knowledge - re-scrape it first`); continue; }
   const { pages, terms } = src;
   console.log(`${id}: ${pages.length} offer pages from its knowledge (${pages.reduce((n, p) => n + p.text.length, 0)} chars), general terms from ${terms.length} page(s) (${terms.reduce((n, p) => n + p.text.length, 0)} chars)`);
@@ -83,6 +89,7 @@ for (const id of ids) {
       });
       rmSync(file);
       if (existsSync(PARTIAL(id))) rmSync(PARTIAL(id));
+      if (existsSync(SOURCE(id))) rmSync(SOURCE(id));
     }
     console.log(`${id}: ${pb.parts.length} part(s), ${catalogOf(pb).items.length} items, checks ${pb.parts.reduce((n, p) => n + (p.verified?.agreed || 0), 0)}/${pb.parts.reduce((n, p) => n + (p.verified?.cases || 0), 0)}, missing ${pb.missing.length}, ${((Date.now() - t0) / 60000).toFixed(1)} min, from ${pages.length} pages${pb.failed?.length ? `, ${pb.failed.length} part(s) FAILED: ${pb.failed[0]}` : ""}`);
   } catch (e) { console.log(`${id}: failed - ${(e as Error).message}`); }
