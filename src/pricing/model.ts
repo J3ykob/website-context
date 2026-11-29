@@ -423,7 +423,9 @@ export async function buildBusiness(tenantId: string, business: string, offerPag
       const pm = await make(0, common, 2).catch(lost);
       done(0, pm && { ...pm, order: [] }, pm ? "built" : "failed");
     }
-    order = (slots[0]?.catalog.items || []).map((i) => ({ id: i.id, name: i.name }));
+    // Only what the rules part itself marks as the order's: its pages may carry products too (aniatkaczyk_pl's had
+    // her courses and vouchers - all ten of its items were told to every part as "items of the whole order").
+    order = (slots[0]?.catalog.items || []).filter((i) => i.order === true).map((i) => ({ id: i.id, name: i.name }));
   }
   // A stored part is kept when it was built from the same text to use the same order items - or, built before they
   // were recorded, has every one of them in its catalogue.
@@ -486,16 +488,14 @@ export function ownersOf(pb: PricingBusiness): Promise<Map<string, number>> {
  * klientki" / "Dojazd na terenie Warszawy" - and each adds its own to a quote: a fee counted twice (sweet_home_pl
  * 229 zł for 209,50; angelikasolecka_pl 500 zł for 400). Three layers answered that one at a time (shared ids told to
  * later parts, lines that read alike dropped, Jev asked while quoting); this reads it once, when the model is built:
- * - the candidates are the items a part marks `order` (the contract: every line quote() adds itself is one) and the
- *   items of the rules part, whose ids the other parts were told;
+ * - the candidates are the items a part marks `order` (the contract: every line quote() adds itself is one);
  * - the same id is the same item; another id is Jev's reading against one member of each class so far (SAME_MIN);
  * - in a class, the member whose program gives it an amount with nothing asked comes first: it is the one quoted and
  *   the one the reader sees.
  * undefined when Jev did not answer (the model then quotes as models without it: sameCharge while quoting).
  */
 export async function mergeOrderItems(parts: PricingModel[]): Promise<string[][] | undefined> {
-  const told = new Set(parts.flatMap((p) => p.order || []));
-  const members = parts.flatMap((p, k) => (p.catalog.items || []).filter((i) => i.order === true || told.has(i.id)).map((i) => ({ k, i })));
+  const members = parts.flatMap((p, k) => (p.catalog.items || []).filter((i) => i.order === true).map((i) => ({ k, i })));
   if (members.length < 2) return [];
   const text = (m: { i: CatalogItem }) => `${m.i.name}${m.i.note ? ` - ${String(m.i.note).slice(0, 300)}` : ""}`;
   const classes: (typeof members)[] = [];

@@ -50,7 +50,7 @@ describe("a quoting model built in parts", () => {
 // its own way ("oplata"); told the terms part's id, it uses that one.
 describe("the items of the whole order", () => {
   const terms = [{ url: "https://x.pl/terms", text: "terms: delivery fee 19,5 " + "t ".repeat(500) }];
-  const program = (ids: string[]) => "```js\nconst catalog = { business: 'x', currency: 'PLN', shared: [], items: [" + ids.map((id) => `{ id: '${id}', name: '${id}', inputs: [] }`).join(", ") + "] };\nfunction needs() { return []; }\nfunction quote(r) { return { lines: r.lines.map(function (l) { return { item: l.item, status: 'price', amount: 10 }; }), total: null, rules: [] }; }\n```";
+  const program = (ids: string[]) => "```js\nconst catalog = { business: 'x', currency: 'PLN', shared: [], items: [" + ids.map((id) => `{ id: '${id}', name: '${id}', inputs: []${id === "fee" ? ", order: true" : ""} }`).join(", ") + "] };\nfunction needs() { return []; }\nfunction quote(r) { return { lines: r.lines.map(function (l) { return { item: l.item, status: 'price', amount: 10 }; }), total: null, rules: [] }; }\n```";
   const maker = () => {
     const calls: string[] = [];
     const gen: Llm = async (_s, user) => {
