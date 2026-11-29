@@ -319,7 +319,7 @@ const PART_CHARS = 40000; // page text per part (one generation call)
 // No cap on parts by default (owner 2026-11-02: capped builds left 15-19 offer items out of the model);
 // PRICING_MAX_PARTS sets one.
 const MAX_PARTS = () => Number(process.env.PRICING_MAX_PARTS) || Infinity;
-export interface PricingBusiness { tenantId: string; hash: string; builtAt: string; model: string; parts: PricingModel[]; costUsd: number; missing: string[]; failed?: string[] }
+export interface PricingBusiness { tenantId: string; /** "knowledge": built from the knowledge catalogue, hash = knowledgeHash; absent: from the scrape's offer pages, hash = pagesHash */ from?: "knowledge"; hash: string; builtAt: string; model: string; parts: PricingModel[]; costUsd: number; missing: string[]; failed?: string[] }
 
 /** The generation model with reasoning on (one-off per business; OpenRouter, pinned to the model's maker). */
 export function reasonedLlm(model: string, usage?: { usd: number }): Llm {
@@ -368,7 +368,7 @@ function partsOf(pages: { url: string; text: string }[], rules: Set<string>): { 
  * with the parts there are so far (the local build keeps them in a file: a stopped build lost three finished parts).
  * Sweet Home, 15 parts one after another with a 45-minute wait on each hung call: 13.4 h, one part lost (2026-11-24).
  */
-export interface BuildOptions { concurrency?: number; /** priced pages the offer pages leave out (build-job.ts pricedPages): built after them, not part of the hash */ more?: { url: string; text: string }[]; prev?: PricingBusiness | null; onPart?: (k: number, of: number, how: "built" | "kept" | "failed", soFar: PricingModel[]) => void }
+export interface BuildOptions { concurrency?: number; /** the source's hash and kind, when it is not the pages' own (build-job.ts pricingSource) */ hash?: string; from?: "knowledge"; prev?: PricingBusiness | null; onPart?: (k: number, of: number, how: "built" | "kept" | "failed", soFar: PricingModel[]) => void }
 async function each<T>(items: T[], at: number, fn: (x: T) => Promise<void>): Promise<void> {
   let next = 0;
   await Promise.all(Array.from({ length: Math.max(1, Math.min(at, items.length)) }, async () => { while (next < items.length) await fn(items[next++]); }));
@@ -378,13 +378,19 @@ async function each<T>(items: T[], at: number, fn: (x: T) => Promise<void>): Pro
 export async function buildBusiness(tenantId: string, business: string, offerPages: { url: string; text: string }[], offerNames: string[], model = process.env.PRICING_MODEL || "anthropic/claude-opus-5.5", llms?: { gen: Llm; check: Llm }, terms: { url: string; text: string }[] = [], opts: BuildOptions = {}): Promise<PricingBusiness> {
   const usage = { usd: 0 };
   const llm = llms?.gen || reasonedLlm(model, usage);
-  const hash = pagesHash(model, offerPages);
+  const hash = opts.hash ?? pagesHash(model, offerPages);
   const extra = terms.filter((t) => !offerPages.some((p) => p.url === t.url));
-  const pages = [...extra, ...offerPages, ...(opts.more || []).filter((m) => !offerPages.some((p) => p.url === m.url) && !extra.some((p) => p.url === m.url))];
+  const pages = [...extra, ...offerPages];
   // Rules pages (terms, delivery, deposits, discounts that apply to every offer) go into every part.
   const { jevAsk } = await import("../llm/jev.js");
-  const rj = pages.length > 1 ? await jevAsk({ pages: pages.map((p) => `${p.url} - ${p.text.slice(0, 300)}`) }, Object.fromEntries(pages.map((_, k) => [`r${k}`, { type: "noul" as const, instructions: `Is \`pages[${k}]\` about terms that apply to all of the business's offers (rental or order conditions, delivery, deposits, discounts, minimums) rather than particular products?` }])), 15000).catch(() => null) : null;
-  const rules = new Set([...extra.map((p) => p.url), ...pages.filter((_, k) => ((((rj as any)?.[`r${k}`]?.noul) as number) ?? 0) >= 0.5).map((p) => p.url)]);
+  // Asked 40 pages at a time (one request of 600 pages was refused: HTTP 400, and no rules page was found).
+  const ruled: string[] = [];
+  for (let from = 0; pages.length > 1 && from < pages.length; from += 40) {
+    const batch = pages.slice(from, from + 40);
+    const rj = await jevAsk({ pages: batch.map((p) => `${p.url} - ${p.text.slice(0, 300)}`) }, Object.fromEntries(batch.map((_, k) => [`r${k}`, { type: "noul" as const, instructions: `Is \`pages[${k}]\` about terms that apply to all of the business's offers (rental or order conditions, delivery, deposits, discounts, minimums) rather than particular products?` }])), 15000).catch(() => null);
+    batch.forEach((p, k) => { if (((((rj as any)?.[`r${k}`]?.noul) as number) ?? 0) >= 0.5) ruled.push(p.url); });
+  }
+  const rules = new Set([...extra.map((p) => p.url), ...ruled]);
   const failed: string[] = [], at = opts.concurrency || 1;
   // The rules pages are in every part, so every part's program has the charges of the whole order (a delivery fee) -
   // and named them on its own: 15 of Sweet Home's 16 parts called it "delivery", one "dostawa", and with that part's
@@ -436,7 +442,7 @@ export async function buildBusiness(tenantId: string, business: string, offerPag
   }
   const built = slots.filter((x): x is PricingModel => !!x);
   console.log(`[pricing] ${tenantId}: ${built.length} part(s), ${built.reduce((n, p) => n + p.catalog.items.length, 0)} items, checks ${built.reduce((n, p) => n + (p.verified?.agreed || 0), 0)}/${built.reduce((n, p) => n + (p.verified?.cases || 0), 0)}, missing ${missing.length}, $${usage.usd.toFixed(2)}`);
-  return { tenantId, hash, builtAt: new Date().toISOString(), model, parts: built, costUsd: usage.usd, missing, failed };
+  return { tenantId, ...(opts.from ? { from: opts.from } : {}), hash, builtAt: new Date().toISOString(), model, parts: built, costUsd: usage.usd, missing, failed };
 }
 
 /**
@@ -563,6 +569,12 @@ export async function savePricing(pb: PricingBusiness): Promise<void> {
     await new Promise((r) => setTimeout(r, 5000 * k));
   }
 }
+/** The topics of the knowledge catalogue a quoting model is built from (build-job.ts pricingSource). */
+export const SOURCE_TOPICS = new Set(["pricing", "services", "products", "howto", "policies"]);
+/** What a model built from the knowledge was built from: the builder's name and the catalogue's passages of those topics. */
+export function knowledgeHash(model: string, chunks: { catalogId: string; content: string; url?: string }[]): string {
+  return createHash("sha1").update(`${model}\n${chunks.filter((c) => c.url && SOURCE_TOPICS.has(c.catalogId)).map((c) => `${c.catalogId}\n${c.url}\n${c.content}`).join("\n")}`).digest("hex");
+}
 /** What a quoting model was built from: the builder's name and the offer pages' text (build-job.ts skips an unchanged one). */
 export function pagesHash(model: string, pages: { url: string; text: string }[]): string {
   return createHash("sha1").update(`${model}\n${pages.map((p) => `${p.url}\n${p.text}`).join("\n")}`).digest("hex");
@@ -577,6 +589,12 @@ export async function loadCurrentPricing(tenantId: string): Promise<PricingBusin
   const pb = await loadPricing(tenantId);
   if (!pb?.parts.length) return pb;
   const { downloadFromR2 } = await import("../storage/r2.js");
+  if (pb.from === "knowledge") {
+    const cat: { chunks?: { catalogId: string; content: string; url?: string }[] } | null = await downloadFromR2(`tenants/${tenantId}/knowledge-catalog.json`).then((b) => (b ? JSON.parse(b.toString("utf-8")) : null)).catch(() => null);
+    if (cat?.chunks && knowledgeHash(pb.model, cat.chunks) === pb.hash) return pb;
+    console.log(`[pricing] ${tenantId}: the quoting model of ${pb.builtAt?.slice(0, 10)} was built from other knowledge than the bot has now - not used until rebuilt`);
+    return null;
+  }
   const pages: { url: string; text: string }[] = await downloadFromR2(`tenants/${tenantId}/offer-pages.json`).then((b) => (b ? JSON.parse(b.toString("utf-8")) : [])).catch(() => []);
   if (pagesHash(pb.model, pages) === pb.hash) return pb;
   console.log(`[pricing] ${tenantId}: the quoting model of ${pb.builtAt?.slice(0, 10)} was built from other pages than the last scrape kept - not used until rebuilt`);

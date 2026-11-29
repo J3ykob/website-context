@@ -1,7 +1,7 @@
 /**
  * One-off builds of businesses' quoting models (src/pricing/model.ts) on THIS machine with Claude Code
- * (Opus, the owner's own subscription - the CLI, never its token in our servers). Reads each business's offer
- * pages kept by its last scrape from R2, builds, verifies, saves tenants/<id>/pricing.json.
+ * (Opus, the owner's own subscription - the CLI, never its token in our servers). Reads each business's knowledge
+ * catalogue from R2 (src/pricing/build-job.ts pricingSource), builds, verifies, saves tenants/<id>/pricing.json.
  *
  *   npx tsx scripts/pricing-build-local.ts sosnowydwor_com_pl aniatkaczyk_pl ...   (needs R2 + Jev env)
  *   env: CLAUDE_BIN (default ~/.local/bin/claude - the real binary, so no account switching), PRICING_MAX_PARTS,
@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { writeFileSync, rmSync, existsSync, readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { buildBusiness, savePricing, loadPricing, catalogOf, type Llm, type PricingModel } from "../src/pricing/model.js";
-import { termsPages, pricedPages } from "../src/pricing/build-job.js";
+import { pricingSource } from "../src/pricing/build-job.js";
 
 const BIN = process.env.CLAUDE_BIN || `${homedir()}/.local/bin/claude`;
 // A call that hangs (2026-11-16: four calls sat 9-12 h with no output) is killed after CALL_MIN and asked again.
@@ -48,20 +48,19 @@ const { downloadFromR2 } = await import("../src/storage/r2.js");
 const { loadOffer } = await import("../src/offer/store.js");
 for (const id of ids) {
   const t0 = Date.now();
-  const pages: { url: string; text: string }[] = await downloadFromR2(`tenants/${id}/offer-pages.json`).then((b) => (b ? JSON.parse(b.toString("utf-8")) : [])).catch(() => []);
-  if (!pages.length) { console.log(`${id}: no offer pages kept - re-scrape it first`); continue; }
-  const t = getTenant(id);
-  const offer = (await loadOffer(id).catch(() => null))?.items || [];
-  const terms = await termsPages(id);
-  const more = await pricedPages(id, pages.map((p) => p.url));
-  if (more.length) console.log(`${id}: ${more.length} priced page(s) outside the offer pages: ${more.map((p) => `${p.url} (${p.text.length} chars)`).join(", ")}`);
+  const MODEL = "claude-code:opus";
+  const src = await pricingSource(id, MODEL);
+  if (!src?.pages.length) { console.log(`${id}: no offer pages in its knowledge - re-scrape it first`); continue; }
+  const { pages, terms } = src;
+  console.log(`${id}: ${pages.length} offer pages from its knowledge (${pages.reduce((n, p) => n + p.text.length, 0)} chars), general terms from ${terms.length} page(s) (${terms.reduce((n, p) => n + p.text.length, 0)} chars)`);
   const stored = await loadPricing(id);
   const partial: PricingModel[] = existsSync(PARTIAL(id)) ? JSON.parse(readFileSync(PARTIAL(id), "utf-8")) : [];
   if (partial.length) console.log(`${id}: ${partial.length} part(s) kept from an unfinished build`);
-  console.log(`${id}: ${pages.length} offer pages, general terms from ${terms.length} page(s) (${terms.reduce((n, p) => n + p.text.length, 0)} chars)`);
+  const t = getTenant(id);
+  const offer = (await loadOffer(id).catch(() => null))?.items || [];
   try {
-    const pb = await buildBusiness(id, t?.brandName || t?.domain || id, pages, offer.map((i) => i.name), "claude-code:opus", { gen: claude("opus"), check: claude("sonnet") }, terms, {
-      concurrency: AT_ONCE, more,
+    const pb = await buildBusiness(id, t?.brandName || t?.domain || id, pages, offer.map((i) => i.name), MODEL, { gen: claude("opus"), check: claude("sonnet") }, terms, {
+      concurrency: AT_ONCE, hash: src.hash, from: "knowledge",
       // The stored model's parts and the ones an earlier, unfinished run of this build left in the file.
       prev: { ...(stored || { tenantId: id, hash: "", builtAt: "", model: "", costUsd: 0, missing: [] }), parts: [...partial, ...(stored?.parts || [])] },
       onPart: (k, of, how, soFar) => {
