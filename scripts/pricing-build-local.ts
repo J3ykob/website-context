@@ -77,6 +77,10 @@ for (const id of ids) {
     // Kept on this machine first (a build is hours of work; three rebuilt parts were lost to failed uploads). Then
     // stored straight to the storage; when that upload fails (uploads over about 1 MB stalled on this network,
     // 2026-11-24), gzipped through the server (PUT /api/admin/pricing/<id>; needs ADMIN_SECRET).
+    // A build that lost a part is not stored: it would replace a whole model with a poorer one (aniatkaczyk_pl,
+    // 2026-11-29: the account's usage limit ran out mid-build, calls failed at once, and 4 of 5 parts with 41/48
+    // checks went live). Its finished parts stay in the file; running the build again makes only the missing ones.
+    if (pb.failed?.length) { console.log(`${id}: NOT stored - ${pb.failed.length} part(s) failed (${pb.failed[0]}); run the build again to finish it`); continue; }
     if (pb.parts.length) {
       const file = join(tmpdir(), `pricing-${id}.json`);
       writeFileSync(file, JSON.stringify(pb));
