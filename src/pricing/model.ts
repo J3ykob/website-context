@@ -856,7 +856,9 @@ export async function quoteResult(pb: PricingBusiness, convo: string, opts: { no
     const request = await read(convo, catalog, llm, partShared, { today, notes });
     if (!request.lines.length) return null;
     const { quotes, assumed } = await priceRequest(pb, request, await unitsP);
-    return { r: renderQuote(catalog, quotes, assumed, !!opts.own), request, quotes };
+    // Names for every item a line may carry: a part can add an item the reader's view leaves out (one of a merged
+    // class) - its line then showed the bare id ("dojazd_poza_warszawe: no amount", 2026-11-29).
+    return { r: renderQuote({ ...catalog, items: [...catalog.items, ...catalogOf(pb).items] }, quotes, assumed, !!opts.own), request, quotes };
   };
   const first = await once();
   // Read once more with the items' own words only when a line is left needing one of its item's own quantities (what an
