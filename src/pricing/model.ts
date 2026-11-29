@@ -488,7 +488,7 @@ export function ownersOf(pb: PricingBusiness): Promise<Map<string, number>> {
  * later parts, lines that read alike dropped, Jev asked while quoting); this reads it once, when the model is built:
  * - the candidates are the items a part marks `order` (the contract: every line quote() adds itself is one) and the
  *   items of the rules part, whose ids the other parts were told;
- * - the same id is the same item; another id is Jev's reading against one member of each class so far (>= 0.5);
+ * - the same id is the same item; another id is Jev's reading against one member of each class so far (SAME_MIN);
  * - in a class, the member whose program gives it an amount with nothing asked comes first: it is the one quoted and
  *   the one the reader sees.
  * undefined when Jev did not answer (the model then quotes as models without it: sameCharge while quoting).
@@ -503,9 +503,15 @@ export async function mergeOrderItems(parts: PricingModel[]): Promise<string[][]
   for (const m of members) {
     let c = classes.find((cl) => cl.some((x) => x.i.id === m.i.id));
     if (!c && classes.length) {
-      const ans = await jevAsk({ added: text(m), others: classes.map((cl) => text(cl[0])) }, Object.fromEntries(classes.map((_, n) => [`s${n}`, { type: "noul" as const, instructions: SAME_CHARGE(n) }])), 8000).catch(() => null);
-      if (!ans) return undefined;
-      const best = classes.map((_, n) => ((((ans as any)[`s${n}`]?.noul) as number) ?? 0)).reduce((b, p, n, all) => (p >= 0.5 && p > (b < 0 ? 0 : all[b]) ? n : b), -1);
+      // Read both ways and averaged: one way alone gave 0.56 and 0.84 for the same pair.
+      const q = (n: number) => ({ type: "noul" as const, instructions: SAME_CHARGE(n) });
+      const [there, back] = await Promise.all([
+        jevAsk({ added: text(m), others: classes.map((cl) => text(cl[0])) }, Object.fromEntries(classes.map((_, n) => [`s${n}`, q(n)])), 8000).catch(() => null),
+        Promise.all(classes.map((cl) => jevAsk({ added: text(cl[0]), others: [text(m)] }, { s0: q(0) }, 8000).catch(() => null))),
+      ]);
+      if (!there || back.some((x) => !x)) return undefined;
+      const p = (x: any, key: string) => ((x?.[key]?.noul as number) ?? 0);
+      const best = classes.map((_, n) => (p(there, `s${n}`) + p(back[n], "s0")) / 2).reduce((bst, v, n, all) => (v >= SAME_MIN && v > (bst < 0 ? 0 : all[bst]) ? n : bst), -1);
       c = best >= 0 ? classes[best] : undefined;
     }
     if (c) { if (!c.some((x) => x.k === m.k && x.i.id === m.i.id)) c.push(m); } else classes.push([m]);
@@ -518,6 +524,11 @@ export async function mergeOrderItems(parts: PricingModel[]): Promise<string[][]
   }
   return out;
 }
+// Merging hides an item from the reader, so it takes more than "likelier than not", read both ways and averaged (one
+// way alone gave 0.56 and 0.84 for one pair). Not tuned further: Jev's score for a pair moves with what else is in
+// the call, and angelikasolecka_pl's four "travel outside Warsaw / to an event, priced individually" items merge at
+// any setting tried - which reads as right (2026-11-29).
+const SAME_MIN = 0.65;
 const SAME_CHARGE = (k: number) => `Are \`added\` and \`others[${k}]\` one and the same charge of this business under two names (for example the travel to the customer, the delivery, a deposit) - so that an order is charged it once, not once for each?`;
 
 /** For each of `others`: is it the same charge as the added line `a`, under another name? Jev, remembered per pair of
