@@ -603,15 +603,38 @@ export async function quoteBusiness(pb: PricingBusiness, request: Request): Prom
   for (const l of request.lines) if (!lines.some((x) => x.item === l.item)) lines.push({ item: l.item, status: "not_offered", need: l.need });
   // One line per need in the total: the cheapest priced alternative (by its lower amount).
   const low = (l: QuoteLine) => (l.status === "price" ? l.amount! : l.status === "range" ? l.min! : Infinity);
+  // The options the reader gave for one need are often one product under two catalogue entries (parts are built
+  // apart: Rentbud's pipe freezer and Angelika's prom make-up are each in two parts) - two lines of 200 zł, shown as
+  // "several options, no single total", so the reply had no total for 33 of 60 reads (2026-11-30). Within a need:
+  // options that come to the same (status and amounts) are one, and an option with no amount goes when another
+  // has one. What stays as options differs in what the customer pays.
+  {
+    const byNeed = new Map<string, QuoteLine[]>();
+    for (const l of lines) if (l.need) byNeed.set(l.need, [...(byNeed.get(l.need) || []), l]);
+    for (const g of byNeed.values()) {
+      if (g.length < 2) continue;
+      const priced = g.some((l) => low(l) < Infinity);
+      const seen = new Set<string>();
+      for (const l of g) {
+        const key = JSON.stringify([l.status, l.amount, l.min, l.max]);
+        if ((priced && (l.status === "on_request" || l.status === "not_offered")) || seen.has(key)) lines.splice(lines.indexOf(l), 1);
+        else seen.add(key);
+      }
+    }
+  }
   const groups = new Map<string, QuoteLine[]>();
   lines.forEach((l, k) => { const key = l.need || `#${k}`; groups.set(key, [...(groups.get(key) || []), l]); });
-  const counted: QuoteLine[] = [];
+  // The total runs from the cheapest option of every need to the dearest: with options left open it is a range, not
+  // the cheapest alone (Sosnowy Dwór's chat led with the 5-hour package) and not "no total" (the reply then added the
+  // lines up itself).
+  const high = (l: QuoteLine): number | null => (l.status === "price" ? l.amount! : l.max ?? null);
+  const counted: { best: QuoteLine; top: number | null }[] = [];
   for (const g of groups.values()) {
-    const best = g.filter((l) => low(l) < Infinity).sort((a, b) => low(a) - low(b))[0];
-    if (best) counted.push(best);
-    if (g.length > 1) for (const l of g) if (l !== best) l.alternative = true;
+    const priced = g.filter((l) => low(l) < Infinity).sort((a, b) => low(a) - low(b));
+    if (priced[0]) counted.push({ best: priced[0], top: priced.some((l) => high(l) === null) ? null : Math.max(...priced.map((l) => high(l)!)) });
+    if (g.length > 1) for (const l of g) if (l !== priced[0]) l.alternative = true;
   }
-  const total = counted.length ? { min: counted.reduce((n, l) => n + low(l), 0), max: counted.some((l) => l.status === "range" && l.max == null) ? null : counted.reduce((n, l) => n + (l.status === "price" ? l.amount! : l.max!), 0) } : null;
+  const total = counted.length ? { min: counted.reduce((n, c) => n + low(c.best), 0), max: counted.some((c) => c.top === null) ? null : counted.reduce((n, c) => n + c.top!, 0) } : null;
   return { lines, total, rules };
 }
 
@@ -772,7 +795,12 @@ export function renderQuote(catalog: Catalog, quotes: Quote[], assumed: string[]
   if (quotes.length > 1) lines.splice(1, 0, `A time is left open, so every amount is computed for two readings - give both: ${assumed.map((a, k) => `${READING[k]} = ${a.join("; ")}`).join("; ")}.`);
   else if (assumed[0]?.length) lines.splice(1, 0, `Counted from the customer's words: ${assumed[0].join("; ")}.`);
   const main = q.lines.filter((l) => !l.alternative);
-  if (several.size) lines.push("No single total: some things asked have several options above - give the options as they are and let the customer choose (or ask which one they mean).");
+  if (several.size && quotes.length === 1 && q.total && q.total.max != null) {
+    const open = main.filter((l) => l.status !== "price" && l.status !== "range" && l.status !== "included");
+    const line = `${open.length ? `Total of the priced lines only (without ${open.map((l) => name(l.item)).join(", ")})` : "Total"}: ${zl(q.total.min)} - ${zl(q.total.max)}, depending on which of the options above the customer chooses - give the options as they are and this range, no single total.`;
+    lines.push(line);
+    facts.push({ item: TOTAL_ITEM, kind: "computed", amounts: [...new Set([q.total.min, q.total.max])], line });
+  } else if (several.size) lines.push("No single total: some things asked have several options above - give the options as they are and let the customer choose (or ask which one they mean).");
   else if (q.total) {
     // Over the priced lines only when a line has no price: said so, with the lines it leaves out (a partial total read as
     // the whole order's).

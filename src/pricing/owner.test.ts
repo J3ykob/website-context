@@ -86,3 +86,23 @@ describe("a charge a part adds under its own id", () => {
     expect(q.lines.map((l) => l.item).sort()).toEqual(["dojazd_2", "makijaz"]);
   });
 });
+
+describe("the options the reader gives for one need", () => {
+  const two = part([{ id: "A", inputs: [] }, { id: "A2", inputs: [] }, { id: "B", inputs: [] }, { id: "C", inputs: [] }],
+    `return l.item === "C" ? { item: l.item, status: "on_request" } : { item: l.item, status: "price", amount: l.item === "B" ? 480 : 200 };`);
+  const one = (): PricingBusiness => ({ tenantId: "t", hash: "", builtAt: "", model: "", costUsd: 0, missing: [], parts: [two] });
+  const opt = (...ids: string[]) => ids.map((item) => ({ item, inputs: {}, need: "n0" }));
+  it("that come to the same amount are one line, and the need has a total", async () => {
+    const q = await quoteBusiness(one(), { context: {}, lines: opt("A", "A2") });
+    expect(q.lines.map((l) => l.item)).toEqual(["A"]);
+    expect(q.total).toEqual({ min: 200, max: 200 });
+  });
+  it("an option with no amount goes when another has one", async () => {
+    const q = await quoteBusiness(one(), { context: {}, lines: opt("A", "C") });
+    expect(q.lines.map((l) => l.item)).toEqual(["A"]);
+  });
+  it("options that differ in what the customer pays stay options; alone, an unpriced line stays", async () => {
+    expect((await quoteBusiness(one(), { context: {}, lines: opt("A", "B") })).lines.map((l) => [l.item, !!l.alternative])).toEqual([["A", false], ["B", true]]);
+    expect((await quoteBusiness(one(), { context: {}, lines: opt("C") })).lines[0].status).toBe("on_request");
+  });
+});
