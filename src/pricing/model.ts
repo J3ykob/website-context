@@ -809,7 +809,11 @@ export function renderQuote(catalog: Catalog, quotes: Quote[], assumed: string[]
   if (quotes.length > 1) lines.splice(1, 0, `A time is left open, so every amount is computed for two readings - give both: ${assumed.map((a, k) => `${READING[k]} = ${a.join("; ")}`).join("; ")}.`);
   else if (assumed[0]?.length) lines.splice(1, 0, `Counted from the customer's words: ${assumed[0].join("; ")}.`);
   const main = q.lines.filter((l) => !l.alternative);
-  if (several.size && quotes.length === 1 && q.total && q.total.max != null) {
+  // Not when a line is "included in another item's price" while options are open: the item that includes it may be
+  // the option not taken. A bride's single service (700 zł) was added to bridesmaids' make-up "included" in a
+  // package nobody chose - "700 - 3160 zł" for 1400 zł, and the reply followed it (3 of 3 on production, 2026-11-30;
+  // with no total the reply worked the single services out itself).
+  if (several.size && quotes.length === 1 && q.total && q.total.max != null && !q.lines.some((l) => l.status === "included")) {
     const open = main.filter((l) => l.status !== "price" && l.status !== "range" && l.status !== "included");
     const line = `${open.length ? `Total of the priced lines only (without ${open.map((l) => name(l.item)).join(", ")})` : "Total"}: ${zl(q.total.min)} - ${zl(q.total.max)}, depending on which of the options above the customer chooses - give the options as they are and this range, no single total.`;
     lines.push(line);
