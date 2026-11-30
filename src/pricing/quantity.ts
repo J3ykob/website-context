@@ -39,7 +39,7 @@ export interface Span { months: number; rest: number; hours: number }
 /** What a reading assumes: both times given; the end at the start's time of day; the end as late as its day allows; the
  * start at the beginning of its day; every calendar day in full; only the dates count (nights, calendar days); converted;
  * a length the customer gave in a calendar unit, without dates. */
-export type Basis = "exact" | "same_time" | "to_day_end" | "from_day_start" | "whole_days" | "dates" | "converted" | "duration";
+export type Basis = "exact" | "same_time" | "to_day_end" | "from_day_start" | "whole_days" | "dates" | "converted" | "duration" | "low" | "high";
 // span: the reading in calendar months, when it holds at least one (only for the hour unit, which the item recipes price).
 export interface Reading { value: number; basis: Basis; hours?: number; span?: Span }
 
@@ -79,6 +79,29 @@ export const isPeriod = (v: unknown): v is Period =>
 export const isDuration = (v: unknown): v is Duration =>
   !!v && typeof v === "object" && typeof (v as Duration).count === "number" && Number.isFinite((v as Duration).count) && (v as Duration).count > 0
   && Object.prototype.hasOwnProperty.call(DURATION_UNITS, (v as Duration).unit);
+/** A number the customer gave as a range ("80-90 guests"): both ends are quoted, one reading each. */
+export interface Range { min: number; max: number }
+export const isRange = (v: unknown): v is Range =>
+  !!v && typeof v === "object" && [(v as Range).min, (v as Range).max].every((x) => typeof x === "number" && Number.isFinite(x)) && (v as Range).min <= (v as Range).max;
+/** A date not fully given ("a Saturday in 2027", "in June"): what was said of it. Code takes the next day that fits. */
+export interface PartialDate { year?: number; month?: number; weekday?: string }
+const WEEKDAY_NAMES = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+export const isPartialDate = (v: unknown): v is PartialDate => {
+  if (!v || typeof v !== "object" || "from" in v || "date" in v) return false;
+  const d = v as PartialDate, keys = Object.keys(d);
+  return keys.length > 0 && keys.every((k) => ["year", "month", "weekday"].includes(k) && (d as Record<string, unknown>)[k] != null)
+    && (d.year === undefined || (Number.isInteger(d.year) && d.year > 2000 && d.year < 2200)) && (d.month === undefined || (Number.isInteger(d.month) && d.month >= 1 && d.month <= 12))
+    && (d.weekday === undefined || WEEKDAY_NAMES.includes(String(d.weekday).toLowerCase()));
+};
+/** The next day from `from` (a day number, tomorrow by default) that fits what was said; null when none does in 3 years. */
+export function resolveDate(d: PartialDate, from: number = todayDay() + 1): string | null {
+  const wd = d.weekday === undefined ? -1 : WEEKDAY_NAMES.indexOf(String(d.weekday).toLowerCase());
+  for (let n = from; n < from + 3 * 366; n++) {
+    const t = new Date(n * DAY_MS);
+    if ((d.year === undefined || t.getUTCFullYear() === d.year) && (d.month === undefined || t.getUTCMonth() + 1 === d.month) && (wd < 0 || t.getUTCDay() === wd)) return t.toISOString().slice(0, 10);
+  }
+  return null;
+}
 export const isSpan = (v: unknown): v is Span =>
   !!v && typeof v === "object" && [(v as Span).months, (v as Span).rest, (v as Span).hours].every((x) => typeof x === "number" && Number.isFinite(x) && x >= 0);
 
@@ -171,6 +194,7 @@ export function readingsOf(v: unknown, unit?: TimeUnit, from?: number): Reading[
     const x = convert(v);
     return x === null ? [] : [{ value: x, basis: "converted" }];
   }
+  if (isRange(v)) return v.min === v.max ? [{ value: v.min, basis: "low" }] : [{ value: v.min, basis: "low" }, { value: v.max, basis: "high" }];
   return null;
 }
 
@@ -192,6 +216,7 @@ const monthsText = (s: Span) => `${plural(s.months, "calendar month")}${s.rest >
 
 /** What a reading assumes, for the reply's facts (the model words it for the customer). */
 export function describeReading(name: string, v: unknown, r: Reading, unit?: TimeUnit): string {
+  if (isRange(v)) return `${name} ${r.value} (the ${r.basis === "high" ? "upper" : "lower"} end of the ${v.min}-${v.max} the customer gives)`;
   if (isConversion(v)) return `${name} ${r.value} (${v.amount} as the customer gives it; ${v.equals.input} of ${name} = ${v.equals.given}, as the item states${v.whole ? ", rounded up to whole units" : ""})`;
   if (isDuration(v)) {
     const u = unit || "hour", days = round((r.hours ?? 0) / 24), given = v.unit === "hour" ? `${v.count} h` : plural(v.count, v.unit);
@@ -229,6 +254,15 @@ export function countInputs(records: Record<string, unknown>[], unitOf?: (name: 
   for (let k = 0; k < n; k++) {
     const notes: string[] = [];
     sets.push(per.map((list) => Object.fromEntries(list.flatMap(({ name, v, rs }): [string, unknown][] => {
+      // A date not fully given: the next day that fits what the customer said, and said so (the reader used to pick a
+      // day itself - a Monday for "a Saturday in 2026", and the program had no price for it).
+      if (isPartialDate(v)) {
+        const date = resolveDate(v);
+        if (!date) return [];
+        const note = `${name}: no exact day given - counted for ${WEEKDAYS[new Date(dayNumber(date)! * DAY_MS).getUTCDay()]} ${date}, the next day that fits what the customer said`;
+        if (!notes.includes(note)) notes.push(note);
+        return [[name, date]];
+      }
       if (rs === null) return [[name, v]];
       if (!rs.length) return [];
       const r = rs[Math.min(k, rs.length - 1)];

@@ -280,3 +280,27 @@ describe("a line the program has no amount for, in the business's own quote", ()
     expect(renderQuote(cat, quote).text).toContain("Dostawa: price on request (cena nie jest podana na stronach)");
   });
 });
+
+describe("a number given as a range, and a date not fully given", () => {
+  it("a range is two readings - its ends; equal ends are one", () => {
+    const { sets, assumed } = countInputs([{ guests: { min: 80, max: 90 } }]);
+    expect(sets.map((s) => s[0].guests)).toEqual([80, 90]);
+    expect(assumed[0][0]).toContain("lower end of the 80-90");
+    expect(countInputs([{ guests: { min: 80, max: 80 } }]).sets).toHaveLength(1);
+  });
+  it("a date not fully given is the next day that fits, and the quote says which", async () => {
+    const { resolveDate, isPartialDate } = await import("./quantity.js");
+    const from = Math.round(Date.UTC(2026, 10, 30) / 86_400_000);
+    expect(resolveDate({ year: 2027, weekday: "saturday" }, from)).toBe("2027-01-02");
+    expect(resolveDate({ month: 6 }, from)).toBe("2027-06-01");
+    expect(resolveDate({ weekday: "Friday" }, from)).toBe("2026-12-04");
+    expect(resolveDate({ year: 2020 }, from)).toBeNull();
+    expect(isPartialDate({ year: 2027 })).toBe(true);
+    expect(isPartialDate({ from: { date: "2027-01-01" }, to: { date: "2027-01-02" } })).toBe(false);
+    expect(isPartialDate({ value: 80, unit: "persons" })).toBe(false);
+    const { sets, assumed } = countInputs([{ date: { weekday: "saturday" } }]);
+    expect(String(sets[0][0].date)).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(new Date(String(sets[0][0].date)).getUTCDay()).toBe(6);
+    expect(assumed[0][0]).toContain("no exact day given");
+  });
+});

@@ -23,7 +23,7 @@
  */
 import { createHash } from "node:crypto";
 import { getQuickJS, shouldInterruptAfterDeadline } from "quickjs-emscripten";
-import { countInputs, readingsOf, todayLine, type TimeUnit } from "./quantity.js";
+import { countInputs, readingsOf, isPartialDate, todayLine, type TimeUnit } from "./quantity.js";
 
 export interface InputSpec { name: string; meaning: string; type: "number" | "boolean" | "choice" | "date" | "text"; unit?: string; options?: string[] }
 export interface CatalogItem { id: string; name: string; inputs: InputSpec[]; note?: string; /** a charge or condition of the whole order that quote() may add by itself */ order?: boolean }
@@ -232,7 +232,11 @@ value is one number in the catalogue's unit ("30 hours over two days" = 30 hours
   it in the input's unit;
 - a quantity in another unit than the input's, converted as the item states it (soup "for 8 people", the item saying
   "1 l = 4 portions"): {"amount": 8, "equals": {"input": 1, "given": 4}}, with "whole": true when the input counts
-  whole pieces or packs; when nothing states the conversion, leave the input out.
+  whole pieces or packs; when nothing states the conversion, leave the input out;
+- a number the customer gives as a range ("80-90 guests", "2 or 3 kg"): {"min": 80, "max": 90} - both ends are quoted;
+- a date not fully given ("a Saturday in 2027", "in June"): what was said of it, {"year": 2027, "month": 6,
+  "weekday": "saturday"} - never a day of your own choosing.
+An amount said only roughly ("half a day", "a few") is left out: the program asks the customer for it.
 Every product or service asked for is a line - for each person or thing the item that is for them (a bridesmaid's
 make-up is not the bride's). When several catalogue items could each cover the same ONE thing, they are OPTIONS of
 that need - only the cheapest of them counts. An item that covers SEVERAL of the things asked (a package) is no option
@@ -284,7 +288,7 @@ const WAYS_MAX = 3;
 /** Input names whose value is an object that is none of the forms code counts (a period, a length, a conversion). */
 function oddValues(j: any): string[] {
   const records: Record<string, unknown>[] = [j?.context || {}, ...(Array.isArray(j?.needs) ? j.needs : []).flatMap((n: any) => (Array.isArray(n?.options) ? n.options : []).map((o: any) => o?.inputs || {}))];
-  return [...new Set(records.flatMap((rec) => Object.entries(rec).filter(([, v]) => v !== null && typeof v === "object" && readingsOf(v, "hour") === null).map(([name]) => name)))];
+  return [...new Set(records.flatMap((rec) => Object.entries(rec).filter(([, v]) => v !== null && typeof v === "object" && readingsOf(v, "hour") === null && !isPartialDate(v)).map(([name]) => name)))];
 }
 
 /**
@@ -814,7 +818,7 @@ export function renderQuote(catalog: Catalog, quotes: Quote[], assumed: string[]
   // "transport is already in these amounts" in 3 of 5 replies (2026-11-26).
   lines.unshift("Each amount is final for its line. A note may also mention things the amount does not contain (how to transport it, a deposit): only what the note counts into the amount is in it.");
   // What code counted from the customer's words: both readings when a time is left open (the reply gives both).
-  if (quotes.length > 1) lines.splice(1, 0, `A time is left open, so every amount is computed for two readings - give both: ${assumed.map((a, k) => `${READING[k]} = ${a.join("; ")}`).join("; ")}.`);
+  if (quotes.length > 1) lines.splice(1, 0, `Something the customer said leaves two readings open (a time, or a range of a quantity), so every amount is computed for both - give both: ${assumed.map((a, k) => `${READING[k]} = ${a.join("; ")}`).join("; ")}.`);
   else if (assumed[0]?.length) lines.splice(1, 0, `Counted from the customer's words: ${assumed[0].join("; ")}.`);
   const main = q.lines.filter((l) => !l.alternative);
   // Not when a line is "included in another item's price" while options are open: the item that includes it may be
