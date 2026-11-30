@@ -559,8 +559,22 @@ export async function quoteBusiness(pb: PricingBusiness, request: Request): Prom
   const lines: QuoteLine[] = [], rules: string[] = [];
   const owner = await ownersOf(pb);
   const added = new Map<QuoteLine, number>(); // the lines a part added itself -> that part
-  for (let k = 0; k < pb.parts.length; k++) {
-    const own = request.lines.filter((l) => owner.get(l.item) === k);
+  // The same item asked for twice is two lines ("and one more of the same"): a program answers per item id, and the
+  // two were read back as one - 209,50 zł for two cakes with delivery (399,50 zł), 3 of 3 reads (2026-11-30). Each
+  // further occurrence of an item is quoted in a run of its own (`round`). Under ONE need the same item with the same
+  // inputs is a second piece too (an option is not repeated) and gets a need of its own; with other inputs it is an
+  // option of that need (a mixer "by the hour or by the day"), and under another need it stays that need's option.
+  const nth = new Map<Request["lines"][number], number>(), count = new Map<string, number>(), seenAs = new Set<string>();
+  request = { ...request, lines: request.lines.map((l) => {
+    const n = count.get(l.item) || 0; count.set(l.item, n + 1);
+    const key = JSON.stringify([l.need, l.item, l.inputs]);
+    const line = seenAs.has(key) ? { ...l, need: `${l.need ?? ""}#${n}` } : l;
+    seenAs.add(key); nth.set(line, n);
+    return line;
+  }) };
+  const rounds = Math.max(1, ...count.values());
+  for (let round = 0; round < rounds; round++) for (let k = 0; k < pb.parts.length; k++) {
+    const own = request.lines.filter((l) => owner.get(l.item) === k && nth.get(l) === round);
     if (!own.length) continue;
     const q = (await run(pb.parts[k].code, "quote", { context: request.context, lines: own.map(({ item, inputs }) => ({ item, inputs })) }).catch((e) => ({ lines: own.map((l) => ({ item: l.item, status: "on_request", note: `could not compute: ${(e as Error).message.slice(0, 60)}` })) }))) as Quote;
     for (const l of q.lines || []) {
@@ -568,7 +582,7 @@ export async function quoteBusiness(pb: PricingBusiness, request: Request): Prom
       // A line a part adds itself (a charge made once per order: every part has the delivery fee from the terms) is
       // in the quote once - not next to the same item asked for, or added by another part. Sweet Home: a 190 zł cake
       // with delivery came to 229 zł, the 19,5 zł fee from the delivery line and again from the cake's part (2026-11-24).
-      if (!asked && (lines.some((x) => x.item === l.item) || request.lines.some((x) => x.item === l.item))) continue;
+      if (!asked && (round > 0 || lines.some((x) => x.item === l.item) || request.lines.some((x) => x.item === l.item))) continue;
       lines.push({ ...l, need: asked?.need });
       if (!asked) added.set(lines[lines.length - 1], k);
     }

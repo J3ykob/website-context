@@ -106,3 +106,28 @@ describe("the options the reader gives for one need", () => {
     expect((await quoteBusiness(one(), { context: {}, lines: opt("C") })).lines[0].status).toBe("on_request");
   });
 });
+
+describe("the same item asked for twice", () => {
+  const cakes = part([{ id: "cake", inputs: ["weight_kg"] }, { id: "delivery", inputs: [] }], `return { item: l.item, status: "price", amount: l.item === "delivery" ? 19.5 : 95 * l.inputs.weight_kg }; }).concat(r.context.delivery ? [{ item: "delivery", status: "price", amount: 19.5 }] : []).map(function (l) { return l;`);
+  const shop2 = (): PricingBusiness => ({ tenantId: "t", hash: "", builtAt: "", model: "", costUsd: 0, missing: [], parts: [cakes] });
+  it("is two lines in the total, and what the part adds once per order is added once", async () => {
+    const q = await quoteBusiness(shop2(), { context: { delivery: true }, lines: [{ item: "cake", inputs: { weight_kg: 2 }, need: "n0" }, { item: "cake", inputs: { weight_kg: 2 }, need: "n1" }] });
+    expect(q.lines.map((l) => [l.item, l.amount])).toEqual([["cake", 190], ["delivery", 19.5], ["cake", 190]]);
+    expect(q.total).toEqual({ min: 399.5, max: 399.5 });
+  });
+  it("also when the reader put both under one need", async () => {
+    const q = await quoteBusiness(shop2(), { context: {}, lines: [{ item: "cake", inputs: { weight_kg: 2 }, need: "n0" }, { item: "cake", inputs: { weight_kg: 2 }, need: "n0" }] });
+    expect(q.total).toEqual({ min: 380, max: 380 });
+    expect(q.lines.every((l) => !l.alternative)).toBe(true);
+  });
+});
+
+describe("the same item twice that is not two pieces", () => {
+  const hire = part([{ id: "mixer", inputs: ["hours"] }], `return { item: l.item, status: "price", amount: l.inputs.hours >= 24 ? 70 : 20 * l.inputs.hours };`);
+  const one = (): PricingBusiness => ({ tenantId: "t", hash: "", builtAt: "", model: "", costUsd: 0, missing: [], parts: [hire] });
+  it("under one need with other inputs it is an option (by the hour or by the day), not a second piece", async () => {
+    const q = await quoteBusiness(one(), { context: {}, lines: [{ item: "mixer", inputs: { hours: 5 }, need: "n0" }, { item: "mixer", inputs: { hours: 24 }, need: "n0" }] });
+    expect(q.total).toEqual({ min: 70, max: 100 });
+    expect(q.lines.filter((l) => l.alternative)).toHaveLength(1);
+  });
+});
