@@ -244,7 +244,8 @@ of one of them: give it in "other_ways" - a complete second answer to the whole 
 asked for that it does not contain. An item that is not what the customer asks for, even
 if it could do a similar job (a trencher when a mini excavator is asked for), is not an option: a thing asked for that
 no catalogue item is for goes in "unlisted", named in a few words.
-Shared inputs go in "context".
+Shared inputs go in "context"; one that is not the same for every line (one machine for 2 days, another for 1 day)
+goes on each line instead, with that line's value - never added up.
 Answer JSON: {"context": {...}, "needs": [{"what": "<what the customer asks for>", "options": [{"item": "<id>", "inputs": {...}}]}],
 "other_ways": [{"what": "<the package>", "needs": [...]}], "unlisted": ["<thing asked for>"]} ("other_ways" and
 "unlisted" only when there are any; {"needs": []} when nothing matches). One need per thing asked; its options are the items that could each cover it.`;
@@ -589,9 +590,20 @@ export async function quoteBusiness(pb: PricingBusiness, request: Request): Prom
   }) };
   const rounds = Math.max(1, ...count.values());
   for (let round = 0; round < rounds; round++) for (let k = 0; k < pb.parts.length; k++) {
-    const own = request.lines.filter((l) => owner.get(l.item) === k && nth.get(l) === round);
-    if (!own.length) continue;
-    const q = (await run(pb.parts[k].code, "quote", { context: request.context, lines: own.map(({ item, inputs }) => ({ item, inputs })) }).catch((e) => ({ lines: own.map((l) => ({ item: l.item, status: "on_request", note: `could not compute: ${(e as Error).message.slice(0, 60)}` })) }))) as Quote;
+    const mine = request.lines.filter((l) => owner.get(l.item) === k && nth.get(l) === round);
+    if (!mine.length) continue;
+    // A shared input given ON a line is that line's own value of it (one machine for 2 days, another for 1): the
+    // lines that differ in it are quoted in runs of their own, each with its values in the context. With one shared
+    // "hours" for the order the reader ADDED the two up - 72 h, and a 2-day compactor was priced for 3 days: 360 zł
+    // for 240 zł, 4 of 4 reads (www_rentbud_pl, 2026-12-01).
+    const sharedNames = new Set((pb.parts[k].catalog.shared || []).map((x) => x.name));
+    const ownNames = (id: string) => new Set((pb.parts[k].catalog.items.find((i) => i.id === id)?.inputs || []).map((x) => x.name));
+    const over = (l: Request["lines"][number]) => Object.fromEntries(Object.entries(l.inputs || {}).filter(([n]) => sharedNames.has(n) && !ownNames(l.item).has(n)));
+    const runs = new Map<string, typeof mine>();
+    for (const l of mine) { const key = JSON.stringify(Object.entries(over(l)).sort()); runs.set(key, [...(runs.get(key) || []), l]); }
+    for (const own of runs.values()) {
+    const mineOnly = over(own[0]);
+    const q = (await run(pb.parts[k].code, "quote", { context: { ...request.context, ...mineOnly }, lines: own.map(({ item, inputs }) => ({ item, inputs: Object.fromEntries(Object.entries(inputs || {}).filter(([n]) => !(n in mineOnly))) })) }).catch((e) => ({ lines: own.map((l) => ({ item: l.item, status: "on_request", note: `could not compute: ${(e as Error).message.slice(0, 60)}` })) }))) as Quote;
     for (const l of q.lines || []) {
       const asked = own.find((x) => x.item === l.item);
       // A line a part adds itself (a charge made once per order: every part has the delivery fee from the terms) is
@@ -602,6 +614,7 @@ export async function quoteBusiness(pb: PricingBusiness, request: Request): Prom
       if (!asked) added.set(lines[lines.length - 1], k);
     }
     rules.push(...(q.rules || []));
+    }
   }
   const partOf = (l: QuoteLine) => added.get(l) ?? owner.get(l.item) ?? -1;
   if (pb.same) {

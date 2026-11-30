@@ -131,3 +131,19 @@ describe("the same item twice that is not two pieces", () => {
     expect(q.lines.filter((l) => l.alternative)).toHaveLength(1);
   });
 });
+
+describe("a shared input that is not the same for every line", () => {
+  // The compactor has its own "hours"; the trencher reads the order's shared "hours" only.
+  const hire: any = part([{ id: "compactor", inputs: ["hours"] }, { id: "trencher", inputs: [] }], `var h = l.inputs.hours != null ? l.inputs.hours : r.context.hours; return h == null ? { item: l.item, status: "needs", needs: ["hours"] } : { item: l.item, status: "price", amount: (l.item === "trencher" ? 450 : 120) * h / 24 };`);
+  hire.catalog.shared = [{ name: "hours", meaning: "rental time", type: "number" }];
+  const one = (): PricingBusiness => ({ tenantId: "t", hash: "", builtAt: "", model: "", costUsd: 0, missing: [], parts: [hire] });
+  it("given on the lines, each line is quoted with its own value", async () => {
+    const q = await quoteBusiness(one(), { context: {}, lines: [{ item: "compactor", inputs: { hours: 48 }, need: "n0" }, { item: "trencher", inputs: { hours: 24 }, need: "n1" }] });
+    expect(q.lines.map((l) => [l.item, l.amount])).toEqual([["compactor", 240], ["trencher", 450]]);
+    expect(q.total).toEqual({ min: 690, max: 690 });
+  });
+  it("on one line only, the other lines keep the order's", async () => {
+    const q = await quoteBusiness(one(), { context: { hours: 48 }, lines: [{ item: "compactor", inputs: {}, need: "n0" }, { item: "trencher", inputs: { hours: 24 }, need: "n1" }] });
+    expect(q.total).toEqual({ min: 690, max: 690 });
+  });
+});
