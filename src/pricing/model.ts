@@ -28,7 +28,7 @@ import { countInputs, readingsOf, todayLine, type TimeUnit } from "./quantity.js
 export interface InputSpec { name: string; meaning: string; type: "number" | "boolean" | "choice" | "date" | "text"; unit?: string; options?: string[] }
 export interface CatalogItem { id: string; name: string; inputs: InputSpec[]; note?: string; /** a charge or condition of the whole order that quote() may add by itself */ order?: boolean }
 export interface Catalog { business: string; currency: string; shared: InputSpec[]; items: CatalogItem[] }
-export interface Request { context: Record<string, unknown>; lines: { item: string; inputs: Record<string, unknown>; need?: string }[] }
+export interface Request { context: Record<string, unknown>; lines: { item: string; inputs: Record<string, unknown>; need?: string }[]; /** other complete ways to cover the same request (a package in place of single items) - each quoted on its own */ ways?: { what: string; lines: Request["lines"] }[] }
 export interface QuoteLine { item: string; status: "price" | "range" | "needs" | "on_request" | "not_offered" | "included"; amount?: number; min?: number; max?: number | null; needs?: string[]; note?: string; need?: string; alternative?: boolean }
 export interface Quote { lines: QuoteLine[]; total?: { min: number; max: number | null } | null; rules?: string[] }
 export interface PricingModel { catalog: Catalog; code: string; source: string; model: string; /** the ids of the order-wide items it was built to use (buildBusiness) */ order?: string[]; verified?: { cases: number; agreed: number; problems: string[] } }
@@ -234,12 +234,15 @@ value is one number in the catalogue's unit ("30 hours over two days" = 30 hours
   "1 l = 4 portions"): {"amount": 8, "equals": {"input": 1, "given": 4}}, with "whole": true when the input counts
   whole pieces or packs; when nothing states the conversion, leave the input out.
 Every product or service asked for is a line - for each person or thing the item that is for them (a bridesmaid's
-make-up is not the bride's). When several catalogue items (a package, or single services) could cover the same thing,
-they are OPTIONS of one need - only the cheapest of them counts. An item that is not what the customer asks for, even
+make-up is not the bride's). When several catalogue items could each cover the same ONE thing, they are OPTIONS of
+that need - only the cheapest of them counts. An item that covers SEVERAL of the things asked (a package) is no option
+of one of them: give it in "other_ways" - a complete second answer to the whole request, the package with everything
+asked for that it does not contain. An item that is not what the customer asks for, even
 if it could do a similar job (a trencher when a mini excavator is asked for), is not an option - leave the need out.
 Shared inputs go in "context".
-Answer JSON: {"context": {...}, "needs": [{"what": "<what the customer asks for>", "options": [{"item": "<id>", "inputs": {...}}]}]}
-({"needs": []} when nothing matches). One need per thing asked; its options are the items that could each cover it.`;
+Answer JSON: {"context": {...}, "needs": [{"what": "<what the customer asks for>", "options": [{"item": "<id>", "inputs": {...}}]}],
+"other_ways": [{"what": "<the package>", "needs": [...]}]} ("other_ways" only when there is one; {"needs": []} when
+nothing matches). One need per thing asked; its options are the items that could each cover it.`;
 
 // A big catalogue (a shop's 1,469 cakes = 280k chars of JSON) is shown to the reader one line per item - id,
 // name, inputs - without notes and meanings; small ones whole (the notes say what a package covers).
@@ -277,6 +280,7 @@ function unknownInputs(j: any, catalog: Catalog, partShared?: Map<string, Set<st
   return [...bad];
 }
 
+const WAYS_MAX = 3;
 /** Input names whose value is an object that is none of the forms code counts (a period, a length, a conversion). */
 function oddValues(j: any): string[] {
   const records: Record<string, unknown>[] = [j?.context || {}, ...(Array.isArray(j?.needs) ? j.needs : []).flatMap((n: any) => (Array.isArray(n?.options) ? n.options : []).map((o: any) => o?.inputs || {}))];
@@ -312,8 +316,12 @@ export async function read(message: string, catalog: Catalog, llm: Llm, partShar
   const needs: any[] = Array.isArray(j?.needs) ? j.needs : [];
   // Only the catalogue's own ids (Sweet Home's reader invented "sh-6866" ids over a 1,469-item catalogue).
   const ids = new Set(catalog.items.map((i) => i.id));
-  const lines = needs.flatMap((n, k) => (Array.isArray(n?.options) ? n.options : []).filter((o: any) => typeof o?.item === "string" && ids.has(o.item)).map((o: any) => ({ item: o.item, inputs: o.inputs || {}, need: `n${k}` })));
-  return { context: j?.context || {}, lines };
+  const linesOf = (ns: any[], pre: string) => ns.flatMap((n, k) => (Array.isArray(n?.options) ? n.options : []).filter((o: any) => typeof o?.item === "string" && ids.has(o.item)).map((o: any) => ({ item: o.item, inputs: o.inputs || {}, need: `${pre}${k}` })));
+  const lines = linesOf(needs, "n");
+  // Other complete ways (a package covering several of the things asked): each is quoted on its own, never mixed
+  // with the first way's lines. At most WAYS_MAX.
+  const ways = (Array.isArray(j?.other_ways) ? j.other_ways : []).slice(0, WAYS_MAX).map((w: any, k: number) => ({ what: String(w?.what || "").slice(0, 120), lines: linesOf(Array.isArray(w?.needs) ? w.needs : [], `w${k}n`) })).filter((w: { lines: unknown[] }) => w.lines.length);
+  return { context: j?.context || {}, lines, ...(ways.length ? { ways } : {}) };
 }
 
 // ── A whole business: parts, completeness, storage ──
@@ -899,12 +907,24 @@ export async function quoteResult(pb: PricingBusiness, convo: string, opts: { no
   const today = todayLine();
   const unitsP = durationUnits(pb, catalog);
   const once = async (notes?: string[]) => {
-    const request = await read(convo, catalog, llm, partShared, { today, notes });
+    const read1 = await read(convo, catalog, llm, partShared, { today, notes });
+    // Nothing item by item, but a package: the package is the request.
+    const request: Request = read1.lines.length || !read1.ways?.length ? read1 : { context: read1.context, lines: read1.ways[0].lines, ways: read1.ways.slice(1) };
     if (!request.lines.length) return null;
     const { quotes, assumed } = await priceRequest(pb, request, await unitsP);
     // Names for every item a line may carry: a part can add an item the reader's view leaves out (one of a merged
     // class) - its line then showed the bare id ("dojazd_poza_warszawe: no amount", 2026-11-29).
-    return { r: renderQuote({ ...catalog, items: [...catalog.items, ...catalogOf(pb).items] }, quotes, assumed, !!opts.own), request, quotes };
+    const names = { ...catalog, items: [...catalog.items, ...catalogOf(pb).items] };
+    const r = renderQuote(names, quotes, assumed, !!opts.own);
+    // Each other way is a request of its own: its lines never meet the first way's in one program run (a package
+    // there made the single services beside it "included", and the total mixed the two - 700 zł for 1400 zł).
+    const others = await Promise.all((request.ways || []).map(async (w) => { const p = await priceRequest(pb, { context: request.context, lines: w.lines }, await unitsP); return { what: w.what, r: renderQuote(names, p.quotes, p.assumed, !!opts.own) }; }));
+    if (others.length) {
+      const LETTER = ["B", "C", "D"];
+      r.text = [`WAY A - item by item:\n${r.text}`, ...others.map((o, k) => `WAY ${LETTER[k]} - ${o.what || "another way"}:\n${o.r.text}`), "These are complete alternative ways to cover the same request: give each with its own total, say which comes out cheaper when both have one, and never add lines of different ways together."].join("\n\n");
+      r.facts.push(...others.flatMap((o, k) => o.r.facts.map((f) => ({ ...f, reading: f.reading ? `${LETTER[k]}/${f.reading}` : `way ${LETTER[k]}`, readingText: [o.what, f.readingText].filter(Boolean).join("; ") }))));
+    }
+    return { r, request, quotes };
   };
   const first = await once();
   // Read once more with the items' own words only when a line is left needing one of its item's own quantities (what an
