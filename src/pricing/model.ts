@@ -28,7 +28,7 @@ import { countInputs, readingsOf, isPartialDate, todayLine, type TimeUnit } from
 export interface InputSpec { name: string; meaning: string; type: "number" | "boolean" | "choice" | "date" | "text"; unit?: string; options?: string[] }
 export interface CatalogItem { id: string; name: string; inputs: InputSpec[]; note?: string; /** a charge or condition of the whole order that quote() may add by itself */ order?: boolean }
 export interface Catalog { business: string; currency: string; shared: InputSpec[]; items: CatalogItem[] }
-export interface Request { context: Record<string, unknown>; lines: { item: string; inputs: Record<string, unknown>; need?: string }[]; /** other complete ways to cover the same request (a package in place of single items) - each quoted on its own */ ways?: { what: string; lines: Request["lines"] }[] }
+export interface Request { context: Record<string, unknown>; lines: { item: string; inputs: Record<string, unknown>; need?: string }[]; /** other complete ways to cover the same request (a package in place of single items) - each quoted on its own */ ways?: { what: string; lines: Request["lines"] }[]; /** things asked for that no catalogue item is for, in the reader's words */ unlisted?: string[] }
 export interface QuoteLine { item: string; status: "price" | "range" | "needs" | "on_request" | "not_offered" | "included"; amount?: number; min?: number; max?: number | null; needs?: string[]; note?: string; need?: string; alternative?: boolean }
 export interface Quote { lines: QuoteLine[]; total?: { min: number; max: number | null } | null; rules?: string[] }
 export interface PricingModel { catalog: Catalog; code: string; source: string; model: string; /** the ids of the order-wide items it was built to use (buildBusiness) */ order?: string[]; verified?: { cases: number; agreed: number; problems: string[] } }
@@ -242,11 +242,12 @@ make-up is not the bride's). When several catalogue items could each cover the s
 that need - only the cheapest of them counts. An item that covers SEVERAL of the things asked (a package) is no option
 of one of them: give it in "other_ways" - a complete second answer to the whole request, the package with everything
 asked for that it does not contain. An item that is not what the customer asks for, even
-if it could do a similar job (a trencher when a mini excavator is asked for), is not an option - leave the need out.
+if it could do a similar job (a trencher when a mini excavator is asked for), is not an option: a thing asked for that
+no catalogue item is for goes in "unlisted", named in a few words.
 Shared inputs go in "context".
 Answer JSON: {"context": {...}, "needs": [{"what": "<what the customer asks for>", "options": [{"item": "<id>", "inputs": {...}}]}],
-"other_ways": [{"what": "<the package>", "needs": [...]}]} ("other_ways" only when there is one; {"needs": []} when
-nothing matches). One need per thing asked; its options are the items that could each cover it.`;
+"other_ways": [{"what": "<the package>", "needs": [...]}], "unlisted": ["<thing asked for>"]} ("other_ways" and
+"unlisted" only when there are any; {"needs": []} when nothing matches). One need per thing asked; its options are the items that could each cover it.`;
 
 // A big catalogue (a shop's 1,469 cakes = 280k chars of JSON) is shown to the reader one line per item - id,
 // name, inputs - without notes and meanings; small ones whole (the notes say what a package covers).
@@ -285,6 +286,7 @@ function unknownInputs(j: any, catalog: Catalog, partShared?: Map<string, Set<st
 }
 
 const WAYS_MAX = 3;
+const UNLISTED_MAX = 5;
 /** Input names whose value is an object that is none of the forms code counts (a period, a length, a conversion). */
 function oddValues(j: any): string[] {
   const records: Record<string, unknown>[] = [j?.context || {}, ...(Array.isArray(j?.needs) ? j.needs : []).flatMap((n: any) => (Array.isArray(n?.options) ? n.options : []).map((o: any) => o?.inputs || {}))];
@@ -325,7 +327,8 @@ export async function read(message: string, catalog: Catalog, llm: Llm, partShar
   // Other complete ways (a package covering several of the things asked): each is quoted on its own, never mixed
   // with the first way's lines. At most WAYS_MAX.
   const ways = (Array.isArray(j?.other_ways) ? j.other_ways : []).slice(0, WAYS_MAX).map((w: any, k: number) => ({ what: String(w?.what || "").slice(0, 120), lines: linesOf(Array.isArray(w?.needs) ? w.needs : [], `w${k}n`) })).filter((w: { lines: unknown[] }) => w.lines.length);
-  return { context: j?.context || {}, lines, ...(ways.length ? { ways } : {}) };
+  const unlisted = (Array.isArray(j?.unlisted) ? j.unlisted : []).filter((x: unknown) => typeof x === "string" && x.trim()).slice(0, UNLISTED_MAX).map((x: string) => x.trim().slice(0, 80));
+  return { context: j?.context || {}, lines, ...(ways.length ? { ways } : {}), ...(unlisted.length ? { unlisted } : {}) };
 }
 
 // ── A whole business: parts, completeness, storage ──
@@ -928,6 +931,10 @@ export async function quoteResult(pb: PricingBusiness, convo: string, opts: { no
       r.text = [`WAY A - item by item:\n${r.text}`, ...others.map((o, k) => `WAY ${LETTER[k]} - ${o.what || "another way"}:\n${o.r.text}`), "These are complete alternative ways to cover the same request: give each with its own total, say which comes out cheaper when both have one, and never add lines of different ways together."].join("\n\n");
       r.facts.push(...others.flatMap((o, k) => o.r.facts.map((f) => ({ ...f, reading: f.reading ? `${LETTER[k]}/${f.reading}` : `way ${LETTER[k]}`, readingText: [o.what, f.readingText].filter(Boolean).join("; ") }))));
     }
+    // What was asked for and has no item: said with the quote, so its total is not read as the whole request's
+    // ("make-up and a hybrid manicure - how much together?" got "Total: 300 zł", the manicure gone without a word).
+    // No statement that the business does not offer it: only that the price list has no item for it.
+    if (request.unlisted?.length) r.text += `\nAlso asked for, with no item in our price list: ${request.unlisted.join("; ")}. The amounts above do not cover ${request.unlisted.length > 1 ? "them" : "it"} - say so next to the total, and what our information says about ${request.unlisted.length > 1 ? "them" : "it"}, if anything (no item in the price list is not "we do not offer it").`;
     return { r, request, quotes };
   };
   const first = await once();
