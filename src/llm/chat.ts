@@ -20,7 +20,7 @@ import { validateInput } from "../security/input-guard.js";
 import type { EcosystemMatch } from "../ecosystem/ask.js";
 import { route as routeMessage, type Route as TurnRoute } from "./router.js";
 import { guessLang } from "./lang.js";
-import { buildPackIndex, candidatePacks, scorePacks, renderPacks, pocketScores, pocketPacks, POCKET_BUDGET, renderState, BEHAVIOUR, behaviourName, type Pack, type PackIndex, type PackState } from "./packs.js";
+import { buildPackIndex, candidatePacks, scorePacks, renderPacks, pocketScores, pocketPacks, pocketFloor, POCKET_BUDGET, renderState, BEHAVIOUR, behaviourName, type Pack, type PackIndex, type PackState } from "./packs.js";
 import { isQuestionFlow } from "../flows/collect-store.js";
 import { setMemory as setProjectMemory } from "../projects/store.js";
 import { type OfferLang, jevPassageRelevance, jevPickOption, jevEnabled, splitStatements, jevUnsupportedStatements, jevAsk, type JevNoulAnswer } from "./jev.js";
@@ -336,6 +336,16 @@ const turnTable = (): boolean => process.env.TURN_TABLE === "on" || turnVariant(
 // usual selection.
 const pocketOn = (): boolean => !!process.env.POCKET_URL && (process.env.POCKET === "on" || turnVariant().includes("pocket"));
 const POCKET_CANDIDATES = Number(process.env.POCKET_CANDIDATES) || 100;
+// The selector's settings: POCKET_MIN (passages scored below it are left out; 0 = fill the budget), POCKET_BUDGET
+// (characters), POCKET_FLOOR (general topics always carried, e.g. "contact,locations"). A test request sets them in its
+// test word: "pocket-<min in hundredths>-<budget in thousands>[-floor]" ("pocket-25-20-floor" = 0.25, 20,000, contact +
+// locations).
+function pocketSettings(): { min: number; budget: number; floor: string[] } {
+  const m = /pocket-(\d+)-(\d+)(-floor)?/.exec(turnVariant());
+  const env = (process.env.POCKET_FLOOR || "").split(",").map((x) => x.trim()).filter(Boolean);
+  return m ? { min: Number(m[1]) / 100, budget: Number(m[2]) * 1000, floor: m[3] ? ["contact", "locations"] : [] }
+    : { min: Number(process.env.POCKET_MIN) || 0, budget: POCKET_BUDGET, floor: env };
+}
 const unsureFallback = (): boolean => process.env.UNSURE_FALLBACK === "on" || turnVariant().includes("abstain");
 // How long the page search and the item matcher wait for the request's split (from when the turn's work starts): a split
 // usually comes in 0.6-1.4 s, but took 2.7, 3.6 and 5.5 s in the offline replay of 2026-11-05 (the first word 9.3 s); late =
@@ -1129,10 +1139,14 @@ export class WebsiteChat {
     const scores = await pocketScores(query, cands);
     markTurn("packsScored");
     if (!scores) return null;
-    const packs = pocketPacks(this.packIndex!, cands, scores);
-    const r = renderPacks(packs, POCKET_BUDGET);
-    noteTurn("pocket", { candidates: cands.length, searchMs: t1 - t0, scoreMs: Date.now() - t1, passages: r.passages.length, pages: r.used.length, chars: r.text.length, over05: scores.filter((x) => x >= 0.5).length });
-    noteTurn("candidates", packs.map((p) => `${Math.max(...p.chunks.map((c) => scores[cands.indexOf(c)])).toFixed(2)} ${p.title.slice(0, 60)} | ${p.url} (${p.chunks.length})`));
+    const set = pocketSettings();
+    // The floor first, within the same budget; the scored passages take what it leaves.
+    const floor = pocketFloor(this.packIndex!, set.floor);
+    const f = renderPacks(floor, set.budget);
+    const packs = [...f.used, ...pocketPacks(this.packIndex!, cands, scores, Math.max(0, set.budget - f.passages.reduce((n, t) => n + t.length, 0)), set.min, f.used)];
+    const r = renderPacks(packs, set.budget);
+    noteTurn("pocket", { candidates: cands.length, searchMs: t1 - t0, scoreMs: Date.now() - t1, passages: r.passages.length, pages: r.used.length, chars: r.text.length, over05: scores.filter((x) => x >= 0.5).length, min: set.min, budget: set.budget, floor: f.used.length, floorChars: f.text.length });
+    noteTurn("candidates", packs.slice(f.used.length).map((p) => `${Math.max(...p.chunks.map((c) => scores[cands.indexOf(c)])).toFixed(2)} ${p.title.slice(0, 60)} | ${p.url} (${p.chunks.length})`));
     return { packText: r.text, used: r.used, passages: r.passages };
   }
 

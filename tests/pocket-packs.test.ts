@@ -30,3 +30,14 @@ describe("pocket selector: passages chosen one by one", () => {
     expect(r.text).toContain("500 zł");
   });
 });
+
+describe("pocket selector: cut-off and floor", () => {
+  it("passages scored below the cut-off are left out - none above it, nothing chosen", () => {
+    expect(pocketPacks(index, chunks, [0.2, 0.9, 0.6, 0.5, 0.1], 40000, 0.55).flatMap((p) => p.chunks.map((c) => c.id))).toEqual(["a2", "b1"]);
+    expect(pocketPacks(index, chunks, [0.2, 0.1, 0.1, 0.1, 0.1], 40000, 0.25)).toEqual([]);
+  });
+  it("a passage the floor already carries is not taken again", () => {
+    const floor = [index.packs.get("page:https://x.pl/a")!];
+    expect(pocketPacks(index, chunks, [0.9, 0.9, 0.6, 0, 0], 40000, 0.5, floor).flatMap((p) => p.chunks.map((c) => c.id))).toEqual(["b1"]);
+  });
+});

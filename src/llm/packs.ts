@@ -171,10 +171,18 @@ export async function pocketScores(query: string, chunks: CatalogChunk[]): Promi
   const d = (await r.json().catch(() => null)) as { scores?: unknown } | null;
   return Array.isArray(d?.scores) && d.scores.length === chunks.length && d.scores.every((x) => typeof x === "number") ? (d.scores as number[]) : null;
 }
+/** The general-topic packs (contact, locations...) a pocket turn always carries: the topic's pack, or the pages holding
+ * most of an oversized topic - what the usual selection always has Jev judge (ALWAYS_TOPICS). */
+export function pocketFloor(index: PackIndex, topics: string[]): Pack[] {
+  const ids = topics.flatMap((t) => [index.topics.get(t), ...(index.topicPages?.get(t) || [])]).filter((id): id is string => !!id);
+  return [...new Set(ids)].map((id) => index.packs.get(id)).filter((p): p is Pack => !!p);
+}
 /** The best-scored passages that fit the budget, as one pack per page (best page first); a passage whose opening repeats
  * a chosen one (a footer shared by pages) is left out, one that does not fit is skipped for the next. */
-export function pocketPacks(index: PackIndex, chunks: CatalogChunk[], scores: number[], budget = POCKET_BUDGET): Pack[] {
-  const order = chunks.map((c, i) => ({ c, s: scores[i] })).sort((a, b) => b.s - a.s);
+export function pocketPacks(index: PackIndex, chunks: CatalogChunk[], scores: number[], budget = POCKET_BUDGET, min = 0, floor: Pack[] = []): Pack[] {
+  // Passages the floor packs already carry are not taken twice.
+  const had = new Set(floor.flatMap((p) => p.chunks.map((c) => c.id)));
+  const order = chunks.map((c, i) => ({ c, s: scores[i] })).filter((x) => x.s >= min && !had.has(x.c.id)).sort((a, b) => b.s - a.s);
   const opening = new Set<string>();
   const pages = new Map<string, Pack>();
   let left = budget;
