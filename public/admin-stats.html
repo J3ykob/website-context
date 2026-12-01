@@ -63,7 +63,8 @@ tr:last-child td { border-bottom: 0; }
 .note { border-left: 3px solid var(--blue); padding: 2px 0 2px 14px; color: var(--text-2); font-size: 13px; margin-top: 16px; }
 .err { color: #fca5a5; font-size: 13px; margin-top: 12px; }
 #login { max-width: 420px; margin: 80px auto; }
-#login input { width: 100%; margin: 14px 0 12px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line-bright); background: rgba(255,255,255,.05); color: var(--text); font: inherit; }
+#login .btn { margin-top: 14px; }
+#login input { width: 100%; margin: 12px 0 0; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line-bright); background: rgba(255,255,255,.05); color: var(--text); font: inherit; }
 .btn { background: var(--blue); color: #fff; border: 0; border-radius: 10px; padding: 10px 16px; font: inherit; font-weight: 600; cursor: pointer; min-height: 40px; }
 details { margin-top: 10px; } summary { cursor: pointer; color: var(--text-2); font-size: 12px; }
 a { color: var(--text); }
@@ -73,10 +74,11 @@ a { color: var(--text); }
 <main>
   <section id="login" class="card" hidden>
     <h3>Traffic statistics</h3>
-    <p class="sub">Enter the admin secret to see the numbers. It stays in this browser tab only.</p>
-    <form id="login-form">
-      <input id="secret" type="password" autocomplete="off" aria-label="Admin secret" placeholder="Admin secret">
-      <button class="btn" type="submit">Open</button>
+    <p class="sub">Sign in to see the numbers. This browser stays signed in for 30 days.</p>
+    <form id="login-form" method="post" action="/api/admin/stats/login">
+      <input id="login-name" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" aria-label="Login" placeholder="Login" required>
+      <input id="secret" name="password" type="password" autocomplete="current-password" aria-label="Password" placeholder="Password" required>
+      <button class="btn" type="submit">Sign in</button>
       <p class="err" id="login-err" hidden></p>
     </form>
   </section>
@@ -172,7 +174,6 @@ a { color: var(--text); }
   function fmt(n) { return Number(n || 0).toLocaleString('en-US'); }
   function pct(a, b) { return b ? Math.round(100 * a / b) + '%' : '-'; }
   function dayLabel(d) { var p = d.split('-'); return Number(p[2]) + ' ' + ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][Number(p[1]) - 1]; }
-  function secret() { try { return sessionStorage.getItem('whisp-admin') || ''; } catch (e) { return ''; } }
 
   // rows: [{...}], cols: [{h, v(row) -> string|Node, num}]
   function table(target, rows, cols, emptyText) {
@@ -336,9 +337,8 @@ a { color: var(--text); }
 
   function load() {
     [].forEach.call($('range').children, function (b) { b.setAttribute('aria-pressed', String(Number(b.dataset.d) === state.days)); });
-    var h = {}; if (secret()) h['X-Admin-Secret'] = secret();
-    return fetch('/api/admin/stats?days=' + state.days + (state.internal ? '&internal=1' : ''), { headers: h, credentials: 'same-origin' }).then(function (r) {
-      if (r.status === 403) { $('app').hidden = true; $('login').hidden = false; if (secret()) { $('login-err').hidden = false; $('login-err').textContent = 'That secret was not accepted.'; } return null; }
+    return fetch('/api/admin/stats?days=' + state.days + (state.internal ? '&internal=1' : ''), { credentials: 'same-origin' }).then(function (r) {
+      if (r.status === 403) { $('app').hidden = true; $('login').hidden = false; return null; }
       return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || 'Request failed'); return j; });
     }).then(function (d) {
       if (!d) return;
@@ -349,7 +349,15 @@ a { color: var(--text); }
 
   $('range').addEventListener('click', function (e) { var d = e.target && e.target.dataset && e.target.dataset.d; if (d) { state.days = Number(d); load(); } });
   $('internal').addEventListener('change', function (e) { state.internal = e.target.checked; load(); });
-  $('login-form').addEventListener('submit', function (e) { e.preventDefault(); try { sessionStorage.setItem('whisp-admin', $('secret').value.trim()); } catch (x) {} load(); });
+  $('login-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var err = $('login-err'); err.hidden = true;
+    fetch('/api/admin/stats/login', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: $('login-name').value, password: $('secret').value }) })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(j.error || 'Sign-in failed.'); }); })
+      .then(function () { $('secret').value = ''; return load(); })
+      .catch(function (x) { err.hidden = false; err.textContent = x.message; });
+  });
   load();
 })();
 </script>

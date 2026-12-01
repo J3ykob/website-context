@@ -226,6 +226,14 @@ against runaway loops only.
 | An owner's address (password set) | no write changes it: updateTenant drops the e-mail of such a write (logged), the rest goes on; support corrects an address in D1 | d1-registry.ts updateTenant | the routes that changed it (/api/onboard-demo, a lead-page payment) skip it now; this keeps a new caller from reopening the takeover (security review 2026-11-04) |
 | Reset page when the other devices could not be signed out | says so (EN/PL) and goes on after 8 s instead of 1 s | public/auth/setup.html; password-reset.ts resetPassword (signedOut) | the session DELETE failing twice left every old session valid while the page promised the sign-out; 8 s to read two sentences |
 
+### Statistics login (scripts/serve-multi-tenant.ts statsCreds, added 2026-12-01)
+
+| Limit | Value | Where | Why (trace) |
+|---|---|---|---|
+| Wrong sign-in tries per IP | 8 per 15 min, 429 until the window ends; in memory per instance; a correct sign-in clears the count | S /api/admin/stats/login | one shared password guards the page: 8 covers typos, and at 8 per 15 min a 24-character random password cannot be guessed. Unmeasured |
+| Signed-in time | 30 days per browser (cookie `wstats`); changing STATS_PASSWORD signs every browser out | S statsPassToken | the owner asked for a login the browser remembers (2026-12-01); the page is read-only |
+| Password minimum length | 12 characters, shorter = login off | S statsCreds | a short shared password would be the weakest door to the visitor numbers |
+
 ### Privacy policy review 2026-11-04 (retention the page states, checked against the code)
 
 | Limit | Was | Now | Why |

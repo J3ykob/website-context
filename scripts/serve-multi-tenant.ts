@@ -346,7 +346,7 @@ setInterval(() => { const now = Date.now(); for (const [k, e] of authAttemptMap)
 // "Internal" = us: an admin request, the demo-pass browser, a probe, an exempt IP.
 function trackVisit(req: express.Request, kind: VisitKind, path: string, tenantId?: string): void {
   const ip = clientIp(req);
-  const internal = adminOk(req) || demoPassOk(req) || !!req.headers["x-whisp-probe"] || (req.query as any)?.probe === "1"
+  const internal = adminOk(req) || demoPassOk(req) || statsPassOk(req) || !!req.headers["x-whisp-probe"] || (req.query as any)?.probe === "1"
     || (process.env.QUOTA_EXEMPT_IPS || "79.184.118.71").split(",").map((x) => x.trim()).includes(ip) || ip.startsWith("127.");
   void recordVisit({
     kind, path, tenantId, query: req.query as Record<string, unknown>, referer: String(req.headers["referer"] || ""),
@@ -3791,12 +3791,54 @@ app.get("/api/admin/tenants", (req, res) => {
 });
 
 // Traffic statistics page: ads / page visits, demos, conversations. The page is a static shell; its numbers
-// need the admin secret (header) or the demo-pass cookie of this browser (read-only, same-origin).
+// need the admin secret (header), the demo-pass cookie, or the statistics login below.
+//
+// Statistics login: one shared login + password (STATS_USER / STATS_PASSWORD on Render) that opens ONLY this
+// page's numbers - nothing else an admin can do. Signing in sets a 30-day cookie; the cookie value is derived
+// from the password, so changing STATS_PASSWORD signs every browser out. Off while either variable is unset.
+function statsCreds(): { name: string; password: string } | null {
+  const name = (process.env.STATS_USER || "").trim(), password = process.env.STATS_PASSWORD || "";
+  return name && password.length >= 12 && ADMIN_SECRET_OK ? { name, password } : null;
+}
+function statsPassToken(c: { name: string; password: string }): string {
+  return createHmac("sha256", ADMIN_SECRET).update(`stats-pass|${c.name}|${c.password}`).digest("base64url").slice(0, 32);
+}
+function statsPassOk(req: express.Request): boolean {
+  const c = statsCreds();
+  const m = String(req.headers.cookie || "").match(/(?:^|;\s*)wstats=([A-Za-z0-9_-]+)/);
+  return !!c && !!m && safeStrEq(m[1], statsPassToken(c));
+}
+// 8 wrong tries per IP per 15 minutes (docs/limits.md), then 429 until the window ends.
+const statsLoginFails = new Map<string, { count: number; resetAt: number }>();
+app.post("/api/admin/stats/login", (req, res) => {
+  const c = statsCreds();
+  if (!c) return res.status(403).json({ error: "The statistics login is not set up." });
+  const ip = clientIp(req), now = Date.now();
+  let f = statsLoginFails.get(ip);
+  if (f && now > f.resetAt) { statsLoginFails.delete(ip); f = undefined; }
+  if (f && f.count >= 8) return res.status(429).json({ error: "Too many tries. Wait 15 minutes and try again." });
+  const login = String(req.body?.login || "").trim().toLowerCase(), password = String(req.body?.password || "");
+  // Both compared in full (no early exit) so the answer does not tell which of the two was wrong.
+  const okName = safeStrEq(login, c.name.toLowerCase()), okPass = safeStrEq(password, c.password);
+  if (!okName || !okPass) {
+    statsLoginFails.set(ip, { count: (f?.count || 0) + 1, resetAt: f?.resetAt || now + 15 * 60000 });
+    if (statsLoginFails.size > 5000) for (const [k, v] of statsLoginFails) if (now > v.resetAt) statsLoginFails.delete(k);
+    logAbuse("stats_login_failed", `ip:${ip}`);
+    return res.status(403).json({ error: "Wrong login or password." });
+  }
+  statsLoginFails.delete(ip);
+  res.setHeader("Set-Cookie", `wstats=${statsPassToken(c)}; Path=/; Max-Age=${30 * 86400}; HttpOnly; Secure; SameSite=Lax`);
+  res.set("Cache-Control", "no-store").json({ ok: true });
+});
+app.post("/api/admin/stats/logout", (_req, res) => {
+  res.setHeader("Set-Cookie", "wstats=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax");
+  res.json({ ok: true });
+});
 app.get("/admin/stats", (_, res) => {
   res.set("X-Robots-Tag", "noindex").sendFile(resolve(__dirname, "../public/admin-stats.html"));
 });
 app.get("/api/admin/stats", async (req, res) => {
-  if (!adminOk(req) && !demoPassOk(req)) return res.status(403).json({ error: "Forbidden" });
+  if (!adminOk(req) && !demoPassOk(req) && !statsPassOk(req)) return res.status(403).json({ error: "Forbidden" });
   const days = Math.min(Math.max(parseInt(req.query.days as string) || 30, 1), 90);
   try {
     const tenants = listTenants().map((t: any) => ({ id: t.id, domain: t.domain, email: t.email, status: t.status, chunksCount: t.chunksCount, createdAt: t.createdAt }));

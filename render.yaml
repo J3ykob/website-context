@@ -93,6 +93,11 @@ services:
       # Meta (WhatsApp/Messenger) app secret for X-Hub-Signature-256 - unset = Meta webhooks refused.
       - key: META_APP_SECRET
         sync: false
+      # Shared statistics login for /admin/stats only (serve-multi-tenant.ts statsCreds) - set in the dashboard/API; unset = login off.
+      - key: STATS_USER
+        sync: false
+      - key: STATS_PASSWORD
+        sync: false
       # Meta ad numbers on /admin/stats (src/analytics/meta-ads.ts): a token with ads_read and the ad account id - set in the dashboard/API.
       - key: META_ADS_TOKEN
         sync: false
