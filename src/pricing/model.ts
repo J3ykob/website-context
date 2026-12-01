@@ -33,7 +33,9 @@ export interface QuoteLine { item: string; status: "price" | "range" | "needs" |
 export interface Quote { lines: QuoteLine[]; total?: { min: number; max: number | null } | null; rules?: string[] }
 export interface PricingModel { catalog: Catalog; code: string; source: string; model: string; /** the ids of the order-wide items it was built to use (buildBusiness) */ order?: string[]; verified?: { cases: number; agreed: number; problems: string[] } }
 
-export type Llm = (system: string, user: string, maxTokens?: number) => Promise<string>;
+// `stable`: how many opening characters of `user` are the same on every call for this business (the catalogue) - a
+// caller may send them as a block of their own, so the provider bills the repeat as cached input. Ignoring it is fine.
+export type Llm = (system: string, user: string, maxTokens?: number, stable?: number) => Promise<string>;
 
 /** The first complete JSON value (object) in a model's answer. */
 function firstJson(c: string): any {
@@ -300,15 +302,16 @@ function oddValues(j: any): string[] {
  * own items say about the things asked for (their conversions - quoteResult reads with them when a line was left open).
  */
 export async function read(message: string, catalog: Catalog, llm: Llm, partShared?: Map<string, Set<string>>, extra: { today?: string; notes?: string[] } = {}): Promise<Request> {
-  const ask = `Catalogue:\n${catalogView(catalog)}${extra.notes?.length ? `\n\nWhat our price list says about the items asked for:\n${extra.notes.map((n) => `- ${n}`).join("\n")}` : ""}\n\nToday: ${extra.today || todayLine()}\n\nCustomer: ${message}`;
-  let j = firstJson(await llm(READ, ask, 1500));
+  const lead = `Catalogue:\n${catalogView(catalog)}`;
+  const ask = `${lead}${extra.notes?.length ? `\n\nWhat our price list says about the items asked for:\n${extra.notes.map((n) => `- ${n}`).join("\n")}` : ""}\n\nToday: ${extra.today || todayLine()}\n\nCustomer: ${message}`;
+  let j = firstJson(await llm(READ, ask, 1500, lead.length));
   // Input names the catalogue does not have (a structure check): asked once more with the valid names
   // (Rentbud's reader wrote "hours" for its "godziny" and every rental came back "needs").
   const unknown = unknownInputs(j, catalog, partShared);
   if (unknown.length) {
     const chosen: string[] = (Array.isArray(j?.needs) ? j.needs : []).flatMap((n: any) => (Array.isArray(n?.options) ? n.options : []).map((o: any) => o?.item)).filter(Boolean);
     const names = partShared ? [...new Set(chosen.flatMap((id) => [...(partShared.get(id) || [])]))] : catalog.shared.map((x) => x.name);
-    const again = firstJson(await llm(READ, `${ask}\n\nYour previous answer used input names the chosen items do not read: ${unknown.join(", ")}. For these items use only these shared names: ${names.join(", ") || "none"}; and each item's own input names as listed. Answer the JSON again.`, 1500));
+    const again = firstJson(await llm(READ, `${ask}\n\nYour previous answer used input names the chosen items do not read: ${unknown.join(", ")}. For these items use only these shared names: ${names.join(", ") || "none"}; and each item's own input names as listed. Answer the JSON again.`, 1500, lead.length));
     if (again && unknownInputs(again, catalog, partShared).length < unknown.length) j = again;
   }
   // Values in a form the contract does not have (a structure check): asked once more. A number of guests came as
@@ -316,7 +319,7 @@ export async function read(message: string, catalog: Catalog, llm: Llm, partShar
   // object went to the program as it was, and "a wedding for 80" got "needs: guests" (dworekstaropolski_com, 2026-11-25).
   const odd = oddValues(j);
   if (odd.length) {
-    const again = firstJson(await llm(READ, `${ask}\n\nYour previous answer gave these inputs a value in a form that is not allowed: ${odd.join(", ")}. A value is one plain number in the catalogue's unit (80, not an object with a unit), a text or true/false as the input's type says, or one of the two forms described. Answer the JSON again.`, 1500));
+    const again = firstJson(await llm(READ, `${ask}\n\nYour previous answer gave these inputs a value in a form that is not allowed: ${odd.join(", ")}. A value is one plain number in the catalogue's unit (80, not an object with a unit), a text or true/false as the input's type says, or one of the two forms described. Answer the JSON again.`, 1500, lead.length));
     if (again && oddValues(again).length < odd.length && unknownInputs(again, catalog, partShared).length <= unknownInputs(j, catalog, partShared).length) j = again;
   }
   // Needs with their options -> lines; the options of one need share its position as their "need" (structure, no text).
@@ -923,7 +926,9 @@ export async function quoteResult(pb: PricingBusiness, convo: string, opts: { no
   // The shared inputs of the part that quotes each item (ownersOf; it was the last part that has the item).
   const owner = await ownersOf(pb);
   const partShared = new Map([...owner].map(([id, k]) => [id, new Set((pb.parts[k].catalog.shared || []).map((x) => x.name))] as const));
-  const llm: Llm = async (sys, user, max = 1500) => (await or.chat([{ role: "system", content: sys }, { role: "user", content: user }], { maxTokens: max })).content;
+  // The catalogue opens every read of this business unchanged: sent as a block of its own, marked for the provider's
+  // cache (a repeat within 5 minutes is billed at a tenth; Romax's view is ~234k characters on every price question).
+  const llm: Llm = async (sys, user, max = 1500, stable = 0) => (await or.chat([{ role: "system", content: sys }, { role: "user", content: stable > 0 && stable < user.length ? [{ type: "text", text: user.slice(0, stable), cache_control: { type: "ephemeral" } }, { type: "text", text: user.slice(stable) }] : user }], { maxTokens: max })).content;
   const today = todayLine();
   const unitsP = durationUnits(pb, catalog);
   const once = async (notes?: string[]) => {

@@ -65,6 +65,11 @@ export interface OpenRouterMessage {
   role: "system" | "user" | "assistant";
   content: string;
 }
+/** A message in blocks: a block marked with cache_control ends a prefix the provider may bill as cached input. */
+export interface OpenRouterBlocksMessage {
+  role: "user";
+  content: string | { type: "text"; text: string; cache_control?: { type: "ephemeral" } }[];
+}
 
 export class OpenRouterProvider {
   private apiKey: string;
@@ -85,7 +90,7 @@ export class OpenRouterProvider {
     this.siteName = config.siteName || "website-context";
   }
 
-  async chat(messages: OpenRouterMessage[], overrides?: { model?: string; maxTokens?: number; temperature?: number }): Promise<{ content: string; usage: { prompt_tokens: number; completion_tokens: number } }> {
+  async chat(messages: (OpenRouterMessage | OpenRouterBlocksMessage)[], overrides?: { model?: string; maxTokens?: number; temperature?: number }): Promise<{ content: string; usage: { prompt_tokens: number; completion_tokens: number } }> {
     // A stalled provider must not hang the caller (and the visitor's chat) forever:
     // abort after OPENROUTER_TIMEOUT_MS (default 60 s). Covers the whole response.
     const t0 = Date.now();
