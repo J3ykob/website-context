@@ -57,6 +57,8 @@ export class CloudflareVectorizeStore implements VectorStore {
     if (Buffer.byteLength(legacy) <= 32) return legacy; // 32 + 32-char md5 chunk id = 64
     return "t" + createHash("md5").update(this.tenantId).digest("hex").slice(0, 24) + "__";
   }
+  /** The vector id a chunk id is stored under (searchIds returns these). */
+  vectorIdOf(chunkId: string): string { return this.vecId(chunkId); }
   private vecId(chunkId: string): string {
     const id = this.idPrefix() + chunkId;
     if (Buffer.byteLength(id) <= 64) return id;

@@ -20,7 +20,7 @@ import { validateInput } from "../security/input-guard.js";
 import type { EcosystemMatch } from "../ecosystem/ask.js";
 import { route as routeMessage, type Route as TurnRoute } from "./router.js";
 import { guessLang } from "./lang.js";
-import { buildPackIndex, candidatePacks, scorePacks, renderPacks, renderState, BEHAVIOUR, behaviourName, type Pack, type PackIndex, type PackState } from "./packs.js";
+import { buildPackIndex, candidatePacks, scorePacks, renderPacks, pocketScores, pocketPacks, POCKET_BUDGET, renderState, BEHAVIOUR, behaviourName, type Pack, type PackIndex, type PackState } from "./packs.js";
 import { isQuestionFlow } from "../flows/collect-store.js";
 import { setMemory as setProjectMemory } from "../projects/store.js";
 import { type OfferLang, jevPassageRelevance, jevPickOption, jevEnabled, splitStatements, jevUnsupportedStatements, jevAsk, type JevNoulAnswer } from "./jev.js";
@@ -331,6 +331,11 @@ const calcAgentOn = (): boolean => process.env.CALC_AGENT !== "off" && !turnVari
 // network, and which offer goes with it) come from the turn's state record and its table (src/llm/turn-table.ts) instead of
 // the chain of conditions in packsReply. Off: the chain decides, and the table's decision is only recorded next to it.
 const turnTable = (): boolean => process.env.TURN_TABLE === "on" || turnVariant().includes("table");
+// POCKET_URL set and (POCKET=on or the test word "pocket"): our pages for the turn are chosen passage by passage by the
+// trained selector behind POCKET_URL (packs.ts pocketScores) instead of whole pages scored by Jev. No answer in time: the
+// usual selection.
+const pocketOn = (): boolean => !!process.env.POCKET_URL && (process.env.POCKET === "on" || turnVariant().includes("pocket"));
+const POCKET_CANDIDATES = Number(process.env.POCKET_CANDIDATES) || 100;
 const unsureFallback = (): boolean => process.env.UNSURE_FALLBACK === "on" || turnVariant().includes("abstain");
 // How long the page search and the item matcher wait for the request's split (from when the turn's work starts): a split
 // usually comes in 0.6-1.4 s, but took 2.7, 3.6 and 5.5 s in the offline replay of 2026-11-05 (the first word 9.3 s); late =
@@ -1028,7 +1033,7 @@ export class WebsiteChat {
     const facts = later<{ s: string }[] | null>(() => (turnVariant().includes("facts")
       ? this.embeddingProvider.embed([query]).then((v) => keyFacts(this.context.tenantId, v[0] || null, convo, question)).catch(() => null)
       : Promise.resolve(null)));
-    const knowledge = later<Knowledge>(() => this.turnKnowledge(convo, question, query, followup, partsSoon, st).catch((e) => { console.warn(`[packs] ${this.context.tenantId}: pages not chosen - ${(e as Error).message}`); return { packText: "", used: [], passages: [] } as Knowledge; }));
+    const knowledge = later<Knowledge>(() => this.turnKnowledge(convo, question, query, followup, partsSoon, st, messages.filter((m) => m.role === "user").at(-2)?.content).catch((e) => { console.warn(`[packs] ${this.context.tenantId}: pages not chosen - ${(e as Error).message}`); return { packText: "", used: [], passages: [] } as Knowledge; }));
     // A real need we can't meet may go to the network (its coverage and search run next to our own search and scoring).
     // The owner writing: the coverage only (our own pages for the reply), no search - the network is never offered or
     // relayed to the owner. Over a spend cap or from a site the business does not own: no network search.
@@ -1045,8 +1050,9 @@ export class WebsiteChat {
 
   /** Our pages for a turn: the search (and a second one with the request's parts), the candidate packs scored with the
    * conversation, the best rendered whole (src/llm/packs.ts). */
-  private async turnKnowledge(convo: string, question: string, query: string, followup: boolean, partsP: Promise<string[]>, st: PackState): Promise<Knowledge> {
+  private async turnKnowledge(convo: string, question: string, query: string, followup: boolean, partsP: Promise<string[]>, st: PackState, previous?: string): Promise<Knowledge> {
     if (this.packIndex === undefined) this.packIndex = buildPackIndex(this.knowledgeCatalog, new Set(this.context.siteMap.filter((p) => p.type === "article").map((p) => p.url)));
+    if (pocketOn() && this.packIndex) { const k = await this.pocketKnowledge(question, previous).catch(() => null); if (k) return k; noteTurn("pocket", "no answer - usual selection"); }
     // A second search with the request's parts finds the pages that the customer's own words or language miss - a
     // Ukrainian "віброплита" found no compactor page (2026-11-04).
     const search = (q: string) => searchContext(q, this.embeddingProvider, this.store, { topK: Math.max(this.topK, 20) }).catch((e) => { console.warn(`[packs] ${this.context.tenantId}: search failed - ${(e as Error).message}`); return [] as Awaited<ReturnType<typeof searchContext>>; });
@@ -1095,6 +1101,39 @@ export class WebsiteChat {
     }
     if (scored.length) { const r = renderPacks(scored.map((x) => x.p), undefined, hitIds!); out = { packText: r.text, used: r.used, passages: r.passages }; }
     return out;
+  }
+
+  /** Our pages for a turn by the pocket selector (pocketOn): the nearest passages of the current message and of the
+   * previous + current one (ids only, up to POCKET_CANDIDATES each), scored one by one, the best filling the budget. */
+  private async pocketKnowledge(question: string, previous?: string): Promise<Knowledge | null> {
+    const store = this.store as VectorStore & { searchIds?: (v: number[], k?: number) => Promise<string[]>; vectorIdOf?: (id: string) => string };
+    if (!store.searchIds || !store.vectorIdOf) return null;
+    const t0 = Date.now();
+    const query = previous ? `${previous}\n${question}` : question;
+    const vecs = await this.embeddingProvider.embed(previous ? [question, query] : [question]);
+    // The id-only search carries no text: what the owner typed in the panel is not in the catalogue, so the usual
+    // search (20 passages with their text) runs next to it and its passages outside the catalogue are candidates too.
+    const [lists, typed] = await Promise.all([Promise.all(vecs.map((v) => store.searchIds!(v, POCKET_CANDIDATES))), store.search(vecs[0], 20).catch(() => [])]);
+    const byVec = new Map(this.knowledgeCatalog!.chunks.map((c) => [store.vectorIdOf!(c.id), c]));
+    const inCatalog = new Set(this.knowledgeCatalog!.chunks.map((c) => c.id));
+    const seen = new Set<string>();
+    const cands: CatalogChunk[] = typed.filter((h) => h.content && !inCatalog.has(String(h.metadata.id || "")) && !String(h.metadata.url || "")).slice(0, 10)
+      .map((h, i) => ({ id: String(h.metadata.id || `typed${i}`), catalogId: "", content: h.content, url: "", title: String(h.metadata.title || ""), type: "manual" }));
+    for (const c of cands) seen.add(c.id);
+    for (let k = 0; k < Math.max(...lists.map((l) => l.length)); k++) for (const id of lists.map((l) => l[k])) {
+      const c = id ? byVec.get(id) : undefined;
+      if (c && !seen.has(c.id) && cands.length < POCKET_CANDIDATES + 10) { seen.add(c.id); cands.push(c); }
+    }
+    markTurn("searched");
+    const t1 = Date.now();
+    const scores = await pocketScores(query, cands);
+    markTurn("packsScored");
+    if (!scores) return null;
+    const packs = pocketPacks(this.packIndex!, cands, scores);
+    const r = renderPacks(packs, POCKET_BUDGET);
+    noteTurn("pocket", { candidates: cands.length, searchMs: t1 - t0, scoreMs: Date.now() - t1, passages: r.passages.length, pages: r.used.length, chars: r.text.length, over05: scores.filter((x) => x >= 0.5).length });
+    noteTurn("candidates", packs.map((p) => `${Math.max(...p.chunks.map((c) => scores[cands.indexOf(c)])).toFixed(2)} ${p.title.slice(0, 60)} | ${p.url} (${p.chunks.length})`));
+    return { packText: r.text, used: r.used, passages: r.passages };
   }
 
   /**

@@ -155,6 +155,45 @@ export async function scorePacks(conversation: string, packs: Pack[], hits?: str
 }
 const JEV_BATCH_CHARS = 80000;
 
+// Pocket selector (test switch, chat.ts pocketOn): a trained model scores single passages for the customer's previous
+// and current message; the best passages fill the budget, grouped by page. See docs/limits.md.
+export const POCKET_BUDGET = Number(process.env.POCKET_BUDGET) || 40000;
+const POCKET_MS = Number(process.env.POCKET_MS) || 8000;
+/** P(the passage states a fact the reply needs) per passage; null when the service gave no usable answer in time. */
+export async function pocketScores(query: string, chunks: CatalogChunk[]): Promise<number[] | null> {
+  if (!chunks.length) return [];
+  const r = await fetch(`${String(process.env.POCKET_URL).replace(/\/$/, "")}/score`, {
+    method: "POST", signal: AbortSignal.timeout(POCKET_MS),
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.POCKET_TOKEN || ""}` },
+    body: JSON.stringify({ query, chunks: chunks.map((c) => ({ id: c.id, title: c.title, url: c.url, text: c.content })) }),
+  }).catch(() => null);
+  if (!r?.ok) return null;
+  const d = (await r.json().catch(() => null)) as { scores?: unknown } | null;
+  return Array.isArray(d?.scores) && d.scores.length === chunks.length && d.scores.every((x) => typeof x === "number") ? (d.scores as number[]) : null;
+}
+/** The best-scored passages that fit the budget, as one pack per page (best page first); a passage whose opening repeats
+ * a chosen one (a footer shared by pages) is left out, one that does not fit is skipped for the next. */
+export function pocketPacks(index: PackIndex, chunks: CatalogChunk[], scores: number[], budget = POCKET_BUDGET): Pack[] {
+  const order = chunks.map((c, i) => ({ c, s: scores[i] })).sort((a, b) => b.s - a.s);
+  const opening = new Set<string>();
+  const pages = new Map<string, Pack>();
+  let left = budget;
+  for (const { c } of order) {
+    const text = siteText(c.content);
+    const start = text.toLowerCase().replace(/\s+/g, " ").slice(0, 160);
+    if (!text || opening.has(start) || text.length > left) continue;
+    opening.add(start); left -= text.length;
+    const real = index.packs.get(index.byUrl.get(c.url) || "");
+    // A passage without a page (what the owner typed in the panel) is a pack of its own.
+    const key = c.url || `hit:${c.id}`;
+    let p = pages.get(key);
+    if (!p) pages.set(key, (p = { id: c.url ? `page:${c.url}` : key, title: real?.title || c.title, url: c.url, catalogs: [], chunks: [], chars: 0, article: real?.article }));
+    p.chunks.push(c); p.chars += text.length;
+    if (!p.catalogs.includes(c.catalogId)) p.catalogs.push(c.catalogId);
+  }
+  return [...pages.values()];
+}
+
 // A catalog passage starts with an LLM-written summary and keyword line ("… Keywords: dostawa na
 // terenie całego kraju, …") added for search. The keywords are not the business's text: they help
 // choose a pack, but the model and the fact check don't get them (they were quoted back as "we

@@ -153,6 +153,12 @@ services:
       # construction checks green); a business without a model keeps the old path.
       - key: PRICING_CHAT
         value: "on"
+      # Pocket selector under test (src/llm/chat.ts pocketOn, 2026-12-01): a trained model behind POCKET_URL chooses our
+      # passages for the turn. Off for customers: only an admin request with the test word "pocket" uses it.
+      - key: POCKET_URL
+        sync: false
+      - key: POCKET_TOKEN
+        sync: false
       # Launch switches (src/llm/chat.ts, owner 2026-11-07): other businesses in the chat, the calculation agent,
       # and "we don't have that information + pass it on" for a reply still unsupported after its rewrites.
       - key: NETWORK_CHAT
