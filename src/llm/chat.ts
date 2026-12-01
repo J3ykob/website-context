@@ -1135,14 +1135,16 @@ export class WebsiteChat {
       if (c && !seen.has(c.id) && cands.length < POCKET_CANDIDATES + 10) { seen.add(c.id); cands.push(c); }
     }
     markTurn("searched");
+    const set = pocketSettings();
+    const floorOf = pocketFloor(this.packIndex!, set.floor);
+    for (const c of floorOf.scored.slice(0, POCKET_CANDIDATES)) if (!seen.has(c.id)) { seen.add(c.id); cands.push(c); }
     const t1 = Date.now();
     const scores = await pocketScores(query, cands);
     markTurn("packsScored");
     if (!scores) return null;
-    const set = pocketSettings();
-    // The floor first, within the same budget; the scored passages take what it leaves.
-    const floor = pocketFloor(this.packIndex!, set.floor);
-    const f = renderPacks(floor, set.budget);
+    // The floor first, in at most half of the budget (two topic packs can hold 18,000 characters); the scored passages
+    // take what it leaves.
+    const f = renderPacks(floorOf.packs, set.budget / 2);
     const packs = [...f.used, ...pocketPacks(this.packIndex!, cands, scores, Math.max(0, set.budget - f.passages.reduce((n, t) => n + t.length, 0)), set.min, f.used)];
     const r = renderPacks(packs, set.budget);
     noteTurn("pocket", { candidates: cands.length, searchMs: t1 - t0, scoreMs: Date.now() - t1, passages: r.passages.length, pages: r.used.length, chars: r.text.length, over05: scores.filter((x) => x >= 0.5).length, min: set.min, budget: set.budget, floor: f.used.length, floorChars: f.text.length });

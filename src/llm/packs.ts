@@ -171,11 +171,13 @@ export async function pocketScores(query: string, chunks: CatalogChunk[]): Promi
   const d = (await r.json().catch(() => null)) as { scores?: unknown } | null;
   return Array.isArray(d?.scores) && d.scores.length === chunks.length && d.scores.every((x) => typeof x === "number") ? (d.scores as number[]) : null;
 }
-/** The general-topic packs (contact, locations...) a pocket turn always carries: the topic's pack, or the pages holding
- * most of an oversized topic - what the usual selection always has Jev judge (ALWAYS_TOPICS). */
-export function pocketFloor(index: PackIndex, topics: string[]): Pack[] {
-  const ids = topics.flatMap((t) => [index.topics.get(t), ...(index.topicPages?.get(t) || [])]).filter((id): id is string => !!id);
-  return [...new Set(ids)].map((id) => index.packs.get(id)).filter((p): p is Pack => !!p);
+/** The general-topic packs (contact, locations) a pocket turn always carries, and - for a topic too large to be one
+ * pack - that topic's passages on the pages that stand for it (TOPIC_PAGES), which go to the scorer as candidates
+ * instead: whole, those pages took all 20,000 characters on romax.waw.pl and no scored passage was left (2026-12-01). */
+export function pocketFloor(index: PackIndex, topics: string[]): { packs: Pack[]; scored: CatalogChunk[] } {
+  const packs = topics.map((t) => index.packs.get(index.topics.get(t) || "")).filter((p): p is Pack => !!p);
+  const scored = topics.flatMap((t) => (index.topicPages?.get(t) || []).flatMap((id) => (index.packs.get(id)?.chunks || []).filter((c) => c.catalogId === t)));
+  return { packs, scored };
 }
 /** The best-scored passages that fit the budget, as one pack per page (best page first); a passage whose opening repeats
  * a chosen one (a footer shared by pages) is left out, one that does not fit is skipped for the next. */
