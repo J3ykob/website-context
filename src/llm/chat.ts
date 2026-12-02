@@ -835,7 +835,7 @@ export class WebsiteChat {
       // (kamilkozielewicz, insanit, 2026-11-04 eval). The checked reply answers the question; the form then takes the details.
       if (((q?.alsoAsks as JevNoulAnswer | undefined)?.noul ?? 0) >= 0.7 || (gives && ((q?.q as JevNoulAnswer | undefined)?.noul ?? 0) >= 0.75)) {
         const rtQ = await this.routeTurn(sanitizedMessages, question);
-        const answer = await this.packsReply(sanitizedMessages, sessionKey, onToken, { rt: rtQ, extra: [BEHAVIOUR.answerInForm] });
+        const answer = await this.packsReply(sanitizedMessages, sessionKey, onToken, { rt: rtQ, extra: [BEHAVIOUR.answerInForm], inForm: true });
         const next = await this.continueSession(sanitizedMessages, sessionKey, formState, answer.message || true);
         if (next?.message) onToken(`\n\n${next.message}`);
         return { ...answer, message: next?.message ? `${answer.message}\n\n${next.message}` : answer.message, ...(next?.collect ? { collect: next.collect } : {}) };
@@ -1171,7 +1171,7 @@ export class WebsiteChat {
   // knowledge reply kept for a calculation that runs too long (agentTurn): no network, no offers to pass anything on.
   // opts.foreignUnmet: an order or a calculation with a part we don't have that started no background agent (packsStream) -
   // the one place a part may be told "not in our offer" (below).
-  private async packsReply(messages: ChatMessage[], sessionKey: string, onToken: (d: string) => void, opts: { behaviour?: string[]; extra?: string[]; packs?: Pack[]; noFacts?: boolean; rt?: TurnRoute | null; keepOffer?: boolean; handoffKind?: "question" | "quote" | "network"; networkNeed?: string; networkParts?: string[]; t0?: number; formOpen?: boolean; work?: TurnWork | null; released?: boolean; foreignUnmet?: boolean; calc?: "simple" | "team" }): Promise<ChatResponse> {
+  private async packsReply(messages: ChatMessage[], sessionKey: string, onToken: (d: string) => void, opts: { behaviour?: string[]; extra?: string[]; packs?: Pack[]; noFacts?: boolean; rt?: TurnRoute | null; keepOffer?: boolean; handoffKind?: "question" | "quote" | "network"; networkNeed?: string; networkParts?: string[]; t0?: number; formOpen?: boolean; /** the open form reads this message's details right after the answer */ inForm?: boolean; work?: TurnWork | null; released?: boolean; foreignUnmet?: boolean; calc?: "simple" | "team" }): Promise<ChatResponse> {
     const st = this.packStateOf(sessionKey);
     const question = messages.findLast((m) => m.role === "user")?.content || "";
     const rt = opts.rt ?? null;
@@ -1651,7 +1651,9 @@ ${behaviour.map((b) => `- ${b}`).join("\n")}
       if (nl("expired") >= 0.6) { noteTurn("expired", nl("expired")); problems.push("it presents an offer as current although the period it gives for it has already ended - say plainly that it has ended, give no total from it, and say the current price needs confirming with us"); }
       if (nl("promises") >= 0.6) problems.push("it offers or promises something this chat cannot do (checking availability, calculating, measuring, booking, calling back) - offer nothing of the kind");
       if (nl("meta") >= 0.6) problems.push("it talks about 'our information' / 'materials' / 'data' instead of speaking as the business");
-      if (nl("unanswered") >= 0.6) problems.push("it skips a part of the customer's question - answer every part, or say for that part that you don't know");
+      // Not when the open form takes the rest of the message: the answer leaves the details alone as told, was blocked as
+      // "skips a part", and its rewrites ended in "I cannot pass your details on" above the form's summary (innerebud_pl, 2026-12-02).
+      if (!opts.inForm && nl("unanswered") >= 0.6) problems.push("it skips a part of the customer's question - answer every part, or say for that part that you don't know");
       if (nl("claimsSent") >= 0.6) problems.push("it says the customer's request or details have been passed on or sent, but nothing has been sent - do not claim that");
       if (needContact && !hasContact(text) && !givesKnownContact(text)) problems.push("it does not give our phone number or e-mail from the official info - give it so the customer can ask us directly");
       if (network && hasContact(text)) problems.push("it gives our own phone number or e-mail, as if it were a recommended business's - give each business only the contact shown for it");
