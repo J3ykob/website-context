@@ -1629,6 +1629,10 @@ ${behaviour.map((b) => `- ${b}`).join("\n")}
           expired: { type: "noul", instructions: "Does `reply` present a promotion, offer, price or term as current or still available although the period `reply` itself gives for it ended before `today`?" },
           // A form opened with this reply (answerAndCollect): the reply must say so. One that only gave our phone number left
           // the form open unannounced, and the next message got the form's "we have noted your request" (bostabeton_pl, 2026-12-02).
+          // The answer inside an open form leaves the details to the form, whose own message follows it: an answer that also
+          // spoke of them read as two messages ("your details will appear below..." and then the form's "please check the
+          // details below"; in Ukrainian "so I note nothing here") - 3 of 3 probes, 2026-12-02.
+          ...(opts.inForm ? { aboutDetails: { type: "noul", instructions: "Does `reply` say anything about the customer's own details or their order/request as such - that they were noted, saved, not saved, will be shown, confirmed or passed on, or how to send them? (Answering what the customer asked, and addressing them by name, does not count.)" } as const } : {}),
           ...(opts.formOpen ? { takesHere: { type: "noul", instructions: "Does `reply` say that the customer's order or request can be taken here in this chat, or ask the customer here for the details needed for it (e.g. a date, a place, a quantity, their contact details)? Only telling them to call or e-mail does not count." } as const } : {}),
           vouches: { type: "noul", instructions: "Does `reply` praise or vouch for another company (e.g. 'reliable', 'trusted', 'experienced', 'sprawdzona')?" },
           // W3: a wedding venue's chat gave a photographer's 3700 zł package as "the cheapest reportage we offer".
@@ -1649,6 +1653,7 @@ ${behaviour.map((b) => `- ${b}`).join("\n")}
       if (!wantOffer && nl("offers") >= 0.6) problems.push("it offers to pass the question on to our team, which this reply must not do");
       if (!network && !answeredOwn && nl("denies") >= 0.6) problems.push("it says we do not offer or do something, although our information simply does not cover it");
       if (nl("contradicts") >= 0.6) problems.push("it contradicts itself");
+      if (opts.inForm && nl("aboutDetails") >= 0.6) { noteTurn("aboutDetails", nl("aboutDetails")); problems.push("it talks about the customer's details or their request (noted, shown, confirmed, passed on) - leave all of that out: the form's own message follows this reply and does it; keep only the answer to what they asked"); }
       if (opts.formOpen && checks && nl("takesHere") < 0.4) { noteTurn("takesHere", nl("takesHere")); problems.push("it does not tell the customer that their request can be taken here in this chat - after the answer, say so in one short sentence and ask for the first details still needed"); }
       if (nl("expired") >= 0.6) { noteTurn("expired", nl("expired")); problems.push("it presents an offer as current although the period it gives for it has already ended - say plainly that it has ended, give no total from it, and say the current price needs confirming with us"); }
       if (nl("promises") >= 0.6) problems.push("it offers or promises something this chat cannot do (checking availability, calculating, measuring, booking, calling back) - offer nothing of the kind");
