@@ -1573,7 +1573,9 @@ ${behaviour.map((b) => `- ${b}`).join("\n")}
     // The order form opened with this reply (order + question): taking the order here is what the chat does - both drafts of
     // rentbud-3's opening ("czy mogę zapisać zamówienie?") were blocked as a hand-off offer and a promise, and the rewrite said
     // the opposite ("rezerwacji nie mogę tu przyjąć") while the form was open (iteration 4 smoke test).
-    const wantOffer = !!opts.handoffKind || !!opts.keepOffer || !!opts.formOpen;
+    // inForm: "your details go to our team once you confirm them below" is what the form does - blocked as an offer and as
+    // unsupported, it cost a rewrite on two of three in-form answers (2026-12-02).
+    const wantOffer = !!opts.handoffKind || !!opts.keepOffer || !!opts.formOpen || !!opts.inForm;
     // A reply without an answer should give our phone or e-mail (unless an earlier reply already did, or the owner is writing).
     // Any phone number or e-mail the reply gives that our information shows (a branch's line counts too).
     const factsDigits = factsText.replace(/\D/g, ""), factsLow = factsText.toLowerCase();
@@ -1609,13 +1611,13 @@ ${behaviour.map((b) => `- ${b}`).join("\n")}
       // with computed or listed prices - next to the other checks: an amount the fact check let through was never compared
       // with the quote (dworekstaropolski-1: the code's 285 x 60 = 17 100 zł, the reply's 305 zł = 18 300 zł went out).
       const [unsup, checks, amounts] = await Promise.all([
-        !opts.noFacts && statements.length && jevEnabled() ? jevUnsupportedStatements(messages.filter((m) => m.role === "user").slice(-2).map((m) => m.content).join("\n"), statements, [...(opts.formOpen ? [FORM_HERE] : []), ...this.verifySources(sources, messages, 20000)]).catch(() => null) : Promise.resolve(null),
+        !opts.noFacts && statements.length && jevEnabled() ? jevUnsupportedStatements(messages.filter((m) => m.role === "user").slice(-2).map((m) => m.content).join("\n"), statements, [...(opts.formOpen || opts.inForm ? [FORM_HERE] : []), ...this.verifySources(sources, messages, 20000)]).catch(() => null) : Promise.resolve(null),
         jevEnabled() ? jevAsk({ conversation: convo, reply: text, today: new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Warsaw", day: "numeric", month: "long", year: "numeric" }).format(new Date()), ...(network ? { network_businesses: network.text.slice(0, 6000) } : {}) }, {
           offers: { type: "noul", instructions: opts.handoffKind === "network" ? "Does `reply` offer to check businesses from a local network for the customer (or ask whether to check them)?" : "Does `reply` offer to pass the customer's question or request on to the business's team (or ask whether to pass it on)?" },
           denies: { type: "noul", instructions: notOurs.length ? `Does \`reply\` flatly state that the business does NOT offer, sell, do or have something other than ${notOurs.map((p) => `"${p.slice(0, 200)}"`).join(", ")}?` : "Does `reply` flatly state that the business does NOT offer, sell, do or have something?" },
           contradicts: { type: "noul", instructions: "Does `reply` contradict itself (e.g. says it cannot recommend anyone and then recommends someone, or says something is unavailable and then offers it)? Saying we have no information on something and recommending another business for it is NOT a contradiction." },
           callUs: { type: "noul", instructions: "Does `reply` tell the customer to call us, phone us, or e-mail us (or mention our phone number or e-mail as a way to reach us)?" },
-          promises: { type: "noul", instructions: `Does \`reply\` offer or promise an action outside this chat - check availability or stock, book or schedule a visit or appointment, reserve, measure, prepare a quote or document, call them back, send them something? (Offering to explain, describe or advise more in this chat, asking the customer for details, offering to pass the question on to the team, offering to check businesses from our local network, or inviting them to contact us does not count.${opts.formOpen ? " Nor does taking the customer's order details in this chat and saying it goes to the team once they confirm - this chat does that." : ""})` },
+          promises: { type: "noul", instructions: `Does \`reply\` offer or promise an action outside this chat - check availability or stock, book or schedule a visit or appointment, reserve, measure, prepare a quote or document, call them back, send them something? (Offering to explain, describe or advise more in this chat, asking the customer for details, offering to pass the question on to the team, offering to check businesses from our local network, or inviting them to contact us does not count.${opts.formOpen || opts.inForm ? " Nor does taking the customer's order details in this chat and saying it goes to the team once they confirm - this chat does that." : ""})` },
           // The business's own documents are not meta-talk: "z naszego cennika wynika" / "our price list shows" blocked about
           // half of 22 meta-blocked drafts in the 2026-11-04 eval (0.93 -> 0.05), and one rewrite turned a right total wrong.
           // Nor is telling an owner who asks "how do you know this?" that the answers come from the site and the panel (0.67 -> 0.13).
