@@ -31,9 +31,9 @@ const TOPIC_PAGES = 2;
 // dozen, and on Romax 118 of the 158 "locations" passages were blog article openings ("Autor: ..., Data dodania: ...") -
 // the two pages judged every turn for locations were posts about mirrors and herringbone floors, and no showroom page
 // (2026-12-02). So the TOPIC_POOL pages holding most of the topic are shown to Jev once, and those whose main subject
-// it is - at most TOPIC_PAGES_CHECKED - stand for it (docs/limits.md).
+// it is - at most TOPIC_PAGES_CHECKED - stand for it too (docs/limits.md).
 const TOPIC_POOL = 40;
-const TOPIC_PAGES_CHECKED = 8;
+const TOPIC_PAGES_CHECKED = 12;
 // The general topics judged every turn on a large site, whatever the search found: on a shop of 600 product pages
 // titled "... z dostawą, cena", "ile kosztuje dostawa" returned 20 product pages and the terms page (19,5 zł) was
 // never judged - the bot said the site gives no delivery fee (hiring suite on sweet_home_pl, 2026-11-23).
@@ -77,13 +77,16 @@ export function buildPackIndex(catalog: KnowledgeCatalog | null, articles?: Set<
     for (const c of members) { const id = byUrl.get(c.url || `#${c.catalogId}`)!; share.set(id, (share.get(id) || 0) + c.content.length); }
     const byShare = [...share].sort((a, b) => b[1] - a[1]).map(([id]) => id);
     topicPages.set(def.id, byShare.slice(0, TOPIC_PAGES));
-    topicPool.set(def.id, byShare.slice(0, TOPIC_POOL));
+    // For the check: the pages by how much of THEM is the topic (a showroom's own page is all "locations" in 1,000
+    // characters; 40 blog posts each held more of the topic in a part of their text and filled the list).
+    const part = (id: string) => (share.get(id) || 0) / Math.max(1, packs.get(id)!.chars);
+    topicPool.set(def.id, [...share.keys()].sort((a, b) => part(b) - part(a) || share.get(b)! - share.get(a)!).slice(0, TOPIC_POOL));
   }
   return { packs, byUrl, topics, topicPages, topicPool };
 }
 
 /** The pages standing for each large topic, checked once by Jev (text -> structure): those whose main subject the topic
- * is. A topic none of whose pages passes, or with Jev unavailable, keeps the pages holding most of it. */
+ * is, besides the pages holding most of it. With Jev unavailable only those. */
 export async function topicPagesChecked(index: PackIndex, catalog: KnowledgeCatalog): Promise<void> {
   if (index.packs.size <= SMALL_SITE_PACKS) return; // every pack is a candidate there anyway
   await Promise.all([...(index.topicPool || [])].map(async ([topic, ids]) => {
@@ -99,8 +102,9 @@ export async function topicPagesChecked(index: PackIndex, catalog: KnowledgeCata
     const a = await jevAsk(state, questions, 15000).catch(() => null);
     if (!a) return;
     const kept = pages.map((p, i) => ({ id: p.id, s: (a[`p${i}`] as JevNoulAnswer | undefined)?.noul ?? 0 })).filter((x) => x.s >= 0.5).slice(0, TOPIC_PAGES_CHECKED);
-    console.log(`[packs] topic ${topic}: ${kept.length} of ${pages.length} pages are about it${kept.length ? "" : " - the pages holding most of it kept"}`);
-    if (kept.length) index.topicPages!.set(topic, kept.map((x) => x.id));
+    console.log(`[packs] topic ${topic}: ${kept.length} of ${pages.length} pages are about it`);
+    // Added to the pages holding most of the topic, which stay (nothing judged before is left out).
+    index.topicPages!.set(topic, [...new Set([...(index.topicPages!.get(topic) || []), ...kept.map((x) => x.id)])]);
   }));
 }
 
