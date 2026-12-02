@@ -1549,7 +1549,7 @@ ${behaviour.map((b) => `- ${b}`).join("\n")}
       system = system.replace(/- Warranty, guarantees, VAT invoices, insurance, payment and legal terms: only what our information states\. /, "- ");
     }
     noteTurn("used", used.map((p) => p.title.slice(0, 60)));
-    if (turnVariant() === "trace") noteTurn("system", system);
+    if (turnVariant().split(" ").includes("trace")) noteTurn("system", system);
     noteTurn("behaviour", behaviour.map(behaviourName));
     if (network) noteTurn("network", network.labels);
     let raw = "";
