@@ -259,27 +259,31 @@ export function siteText(content: string): string {
  * budget keeps the prompt bounded; only a pathological passage (> PASSAGE_MAX) is cut.
  */
 const PASSAGE_MAX = 20000;
-export function renderPacks(packs: Pack[], budget = 40000, hits?: string[]): { text: string; used: Pack[]; passages: string[] } {
+export function renderPacks(packs: Pack[], budget = 40000, hits?: string[], share?: number): { text: string; used: Pack[]; passages: string[] } {
   let left = budget;
+  const passages: string[] = [];
+  const bodies = packs.map(() => [] as string[]);
+  const size = packs.map(() => 0);
+  const lists = packs.map((p) => ordered(p, hits).map((c) => siteText(c.content)).filter(Boolean).map((t) => (t.length > PASSAGE_MAX ? t.slice(0, PASSAGE_MAX) : t)));
+  const taken = lists.map((l) => l.map(() => false));
+  // With a share: every page first gets up to that many characters (its matched passages first), then what is
+  // left of the budget goes to the rest of each page, best page first. Without: each page whole, in order.
+  for (const cap of share ? [share, Infinity] : [Infinity]) {
+    for (let i = 0; i < packs.length; i++) {
+      if (left < 1000) break;
+      lists[i].forEach((t, k) => {
+        if (taken[i][k] || t.length > left || (size[i] > 0 && size[i] + t.length > cap)) return; // doesn't fit; a smaller one may
+        taken[i][k] = true; bodies[i].push(t); passages.push(t); size[i] += t.length; left -= t.length;
+      });
+    }
+  }
   const blocks: string[] = [];
   const used: Pack[] = [];
-  const passages: string[] = [];
-  for (const p of packs) {
-    if (left < 1000) break;
-    let body = "";
-    for (const c of ordered(p, hits)) {
-      let t = siteText(c.content);
-      if (!t) continue;
-      if (t.length > PASSAGE_MAX) t = t.slice(0, PASSAGE_MAX);
-      if (body.length + t.length > left) continue; // doesn't fit the rest of the budget; a smaller one may
-      body += (body ? "\n\n" : "") + t;
-      passages.push(t);
-    }
-    if (!body) continue;
-    blocks.push(`### ${p.article ? "Article (general information, not our offer): " : ""}${p.title}${p.url ? ` | ${p.url}` : ""}\n${body}`);
+  packs.forEach((p, i) => {
+    if (!bodies[i].length) return;
+    blocks.push(`### ${p.article ? "Article (general information, not our offer): " : ""}${p.title}${p.url ? ` | ${p.url}` : ""}\n${bodies[i].join("\n\n")}`);
     used.push(p);
-    left -= body.length;
-  }
+  });
   return { text: blocks.join("\n\n---\n\n"), used, passages };
 }
 

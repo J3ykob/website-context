@@ -357,6 +357,8 @@ const SPLIT_WAIT_MS = Number(process.env.SPLIT_WAIT_MS) || 1500;
 // How many of the scored pages go to the reply (test variant "pages-N" tries another number).
 const PACKS_USED = 4;
 const packsUsed = (): number => { const m = /pages-(\d+)/.exec(turnVariant()); return m ? Number(m[1]) : PACKS_USED; };
+// Test variant "pages-N-C": each page first gets up to C characters, so one long page does not take the whole budget.
+const packShare = (): number | undefined => { const m = /pages-\d+-(\d+)/.exec(turnVariant()); return m ? Number(m[1]) : undefined; };
 const sentencesOn = (): boolean => process.env.SEARCH_SENTENCES !== "off";
 const SENTENCE_SEARCH_MAX = 4;
 const SENTENCE_HITS = 5;
@@ -1146,7 +1148,7 @@ export class WebsiteChat {
       const passages = rel ? hits.slice(0, 12).filter((_, i) => rel[i] >= 0.5).map((h) => h.content) : [];
       out = { packText: passages.join("\n\n---\n\n"), used: [], passages };
     }
-    if (scored.length) { const r = renderPacks(scored.map((x) => x.p), undefined, hitIds!); out = { packText: r.text, used: r.used, passages: r.passages }; }
+    if (scored.length) { const r = renderPacks(scored.map((x) => x.p), undefined, hitIds!, packShare()); out = { packText: r.text, used: r.used, passages: r.passages }; }
     return out;
   }
 
