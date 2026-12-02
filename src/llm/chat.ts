@@ -424,6 +424,10 @@ const AUDIT_SESSION = "audit:";
 // The widget's status line while the network is searched (interface text, like the typing dots - the reply itself is the model's).
 const NETWORK_SEARCH: Record<string, string> = { pl: "Sprawdzam firmy w sieci Whisp…", en: "Checking businesses in the Whisp network…", uk: "Перевіряю компанії в мережі Whisp…", fr: "Je consulte les entreprises du réseau Whisp…", de: "Ich prüfe Unternehmen im Whisp-Netzwerk…" };
 
+// What the fact check is told when a form opens with the reply: the reply's "I can take the order here" is true of this
+// chat, not of the website - the check called it unsupported and the rewrite took it out (bostabeton_pl, 2026-12-02).
+const FORM_HERE = "About this chat: the customer's order or request can be taken here in this chat - the chat asks for the details and passes them on to our team once the customer has confirmed them.";
+
 export class WebsiteChat {
   private backend: LLMBackend;
   private maxTokens: number;
@@ -1600,7 +1604,7 @@ ${behaviour.map((b) => `- ${b}`).join("\n")}
       // with computed or listed prices - next to the other checks: an amount the fact check let through was never compared
       // with the quote (dworekstaropolski-1: the code's 285 x 60 = 17 100 zł, the reply's 305 zł = 18 300 zł went out).
       const [unsup, checks, amounts] = await Promise.all([
-        !opts.noFacts && statements.length && jevEnabled() ? jevUnsupportedStatements(messages.filter((m) => m.role === "user").slice(-2).map((m) => m.content).join("\n"), statements, this.verifySources(sources, messages, 20000)).catch(() => null) : Promise.resolve(null),
+        !opts.noFacts && statements.length && jevEnabled() ? jevUnsupportedStatements(messages.filter((m) => m.role === "user").slice(-2).map((m) => m.content).join("\n"), statements, [...(opts.formOpen ? [FORM_HERE] : []), ...this.verifySources(sources, messages, 20000)]).catch(() => null) : Promise.resolve(null),
         jevEnabled() ? jevAsk({ conversation: convo, reply: text, today: new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Warsaw", day: "numeric", month: "long", year: "numeric" }).format(new Date()), ...(network ? { network_businesses: network.text.slice(0, 6000) } : {}) }, {
           offers: { type: "noul", instructions: opts.handoffKind === "network" ? "Does `reply` offer to check businesses from a local network for the customer (or ask whether to check them)?" : "Does `reply` offer to pass the customer's question or request on to the business's team (or ask whether to pass it on)?" },
           denies: { type: "noul", instructions: notOurs.length ? `Does \`reply\` flatly state that the business does NOT offer, sell, do or have something other than ${notOurs.map((p) => `"${p.slice(0, 200)}"`).join(", ")}?` : "Does `reply` flatly state that the business does NOT offer, sell, do or have something?" },
