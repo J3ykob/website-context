@@ -352,6 +352,16 @@ const unsureFallback = (): boolean => process.env.UNSURE_FALLBACK === "on" || tu
 // they go on with the customer's own words (the second search and the per-part shortlist are skipped this turn). The
 // coverage and the network still read the split.
 const SPLIT_WAIT_MS = Number(process.env.SPLIT_WAIT_MS) || 1500;
+// A message of several sentences: each of its longest SENTENCE_SEARCH_MAX sentences is searched on its own and the pages
+// of its first SENTENCE_HITS hits join the candidates (docs/limits.md). Under test: the "sentences" variant only.
+const sentencesOn = (): boolean => process.env.SEARCH_SENTENCES === "on" || turnVariant().includes("sentences");
+const SENTENCE_SEARCH_MAX = 4;
+const SENTENCE_HITS = 2;
+/** The message's sentences (the runtime's own segmentation, no reading of the words), longest first; none for a single one. */
+const sentencesOf = (text: string): string[] => {
+  const all = [...new Intl.Segmenter(undefined, { granularity: "sentence" }).segment(text)].map((x) => x.segment.trim()).filter(Boolean);
+  return all.length < 2 ? [] : all.sort((x, y) => y.length - x.length).slice(0, SENTENCE_SEARCH_MAX);
+};
 // How long a draft's amounts check (one call of the network's JSON model reading what each amount is given for - every
 // draft with computed or listed prices, next to the other checks) may take: 0.7-2.4 s in the probes of 2026-11-05; late =
 // the amounts are not judged this round (the fact check's verdict stands, nothing is kept for the rewrite).
@@ -1080,6 +1090,10 @@ export class WebsiteChat {
     // ours that differ from run to run - its passage ranked 1st alone and 49th in that query (traces 2026-11-18).
     // The message is searched on its own too, and comes first.
     const alone = followup && query !== question && process.env.SEARCH_OWN_QUESTION !== "off";
+    // A question written in one message with other things (a name, an address, a date) was searched by all of it: the
+    // address brought the location pages and the question's own page was not a candidate (bostabeton, 2026-12-01).
+    const sentences = this.packIndex && sentencesOn() ? sentencesOf(question) : [];
+    const bySentence = Promise.all(sentences.map((x) => search(x)));
     const [own, first, parts] = await Promise.all([alone ? search(question) : Promise.resolve([]), search(query), partsP]);
     const lists = [own, first];
     if (parts.length) { lists.push(await search(parts.join("\n"))); noteTurn("parts", parts); }
@@ -1104,7 +1118,14 @@ export class WebsiteChat {
       const cands = candidatePacks(this.packIndex, enriched);
       // Last turn's packs stay candidates for a follow-up.
       if (followup) for (const id of st.lastPacks || []) { const p = this.packIndex.packs.get(id); if (p && !cands.includes(p)) cands.push(p); }
-      hitIds = hits.map((h) => String(h.metadata.id || "")).filter(Boolean);
+      const sentenceHits = (await bySentence).flatMap((l) => l.slice(0, SENTENCE_HITS));
+      for (const h of sentenceHits) {
+        const c = byId.get(String(h.metadata.id || ""));
+        const p = c ? this.packIndex.packs.get(this.packIndex.byUrl.get(c.url) || "") : undefined;
+        if (p && !cands.includes(p)) cands.push(p);
+      }
+      if (sentences.length) noteTurn("sentences", sentences.length);
+      hitIds = [...hits, ...sentenceHits].map((h) => String(h.metadata.id || "")).filter(Boolean);
       const scores = await scorePacks(convo, cands, hitIds);
       markTurn("packsScored");
       noteTurn("candidates", cands.map((p, i) => `${scores ? scores[i].toFixed(2) : "?"} ${p.title.slice(0, 60)}${p.url ? ` | ${p.url}` : ""}`));
