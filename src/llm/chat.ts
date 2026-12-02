@@ -354,6 +354,9 @@ const unsureFallback = (): boolean => process.env.UNSURE_FALLBACK === "on" || tu
 const SPLIT_WAIT_MS = Number(process.env.SPLIT_WAIT_MS) || 1500;
 // A message of several sentences: each of its longest SENTENCE_SEARCH_MAX sentences is searched on its own and the pages
 // of its first SENTENCE_HITS hits join the candidates (docs/limits.md). SEARCH_SENTENCES=off turns it off.
+// How many of the scored pages go to the reply (test variant "pages-N" tries another number).
+const PACKS_USED = 4;
+const packsUsed = (): number => { const m = /pages-(\d+)/.exec(turnVariant()); return m ? Number(m[1]) : PACKS_USED; };
 const sentencesOn = (): boolean => process.env.SEARCH_SENTENCES !== "off";
 const SENTENCE_SEARCH_MAX = 4;
 const SENTENCE_HITS = 5;
@@ -1133,7 +1136,7 @@ export class WebsiteChat {
       const scores = await scorePacks(convo, cands, hitIds);
       markTurn("packsScored");
       noteTurn("candidates", cands.map((p, i) => `${scores ? scores[i].toFixed(2) : "?"} ${p.title.slice(0, 60)}${p.url ? ` | ${p.url}` : ""}`));
-      if (scores) scored = cands.map((p, i) => ({ p, s: scores[i] })).filter((x) => x.s >= 0.5).sort((a, b) => b.s - a.s).slice(0, 4);
+      if (scores) scored = cands.map((p, i) => ({ p, s: scores[i] })).filter((x) => x.s >= 0.5).sort((a, b) => b.s - a.s).slice(0, packsUsed());
       // Jev unavailable: the search's best pages instead of "no information" for everything.
       else { scored = cands.slice(0, 3).map((p) => ({ p, s: 0.5 })); console.warn(`[packs] ${this.context.tenantId}: pack scoring unavailable - search order used`); }
       console.log(`[packs] ${this.context.tenantId}: ${hits.length} hits (${hits.filter((h) => byId.has(String(h.metadata.id || ""))).length} in catalog, ids e.g. ${hits.slice(0, 2).map((h) => String(h.metadata.id || "?").slice(0, 24)).join(",")}), ${cands.length} candidates [${cands.map((p) => p.title.slice(0, 30)).join("; ")}] scores ${scores?.map((x) => x.toFixed(2)).join(",")} -> ${scored.map((x) => `${x.p.title.slice(0, 40)}=${x.s.toFixed(2)}`).join(" | ") || "none"}`);
