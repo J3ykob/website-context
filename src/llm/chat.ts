@@ -353,11 +353,10 @@ const unsureFallback = (): boolean => process.env.UNSURE_FALLBACK === "on" || tu
 // coverage and the network still read the split.
 const SPLIT_WAIT_MS = Number(process.env.SPLIT_WAIT_MS) || 1500;
 // A message of several sentences: each of its longest SENTENCE_SEARCH_MAX sentences is searched on its own and the pages
-// of its first hits (sentenceHits) join the candidates (docs/limits.md). Under test: the "sentences" variant only.
-const sentencesOn = (): boolean => process.env.SEARCH_SENTENCES === "on" || turnVariant().includes("sentences");
+// of its first SENTENCE_HITS hits join the candidates (docs/limits.md). SEARCH_SENTENCES=off turns it off.
+const sentencesOn = (): boolean => process.env.SEARCH_SENTENCES !== "off";
 const SENTENCE_SEARCH_MAX = 4;
-// The test variant may carry its own number ("sentences-5").
-const sentenceHits = (): number => Number(/sentences-(\d+)/.exec(turnVariant())?.[1]) || 2;
+const SENTENCE_HITS = 5;
 /** The message's sentences (the runtime's own segmentation, no reading of the words), longest first; none for a single one. */
 const sentencesOf = (text: string): string[] => {
   const all = [...new Intl.Segmenter(undefined, { granularity: "sentence" }).segment(text)].map((x) => x.segment.trim()).filter(Boolean);
@@ -1119,7 +1118,7 @@ export class WebsiteChat {
       const cands = candidatePacks(this.packIndex, enriched);
       // Last turn's packs stay candidates for a follow-up.
       if (followup) for (const id of st.lastPacks || []) { const p = this.packIndex.packs.get(id); if (p && !cands.includes(p)) cands.push(p); }
-      const fromSentences = (await bySentence).flatMap((l) => l.slice(0, sentenceHits()));
+      const fromSentences = (await bySentence).flatMap((l) => l.slice(0, SENTENCE_HITS));
       for (const h of fromSentences) {
         const c = byId.get(String(h.metadata.id || ""));
         const p = c ? this.packIndex.packs.get(this.packIndex.byUrl.get(c.url) || "") : undefined;
