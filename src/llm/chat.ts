@@ -1119,14 +1119,14 @@ export class WebsiteChat {
       const cands = candidatePacks(this.packIndex, enriched);
       // Last turn's packs stay candidates for a follow-up.
       if (followup) for (const id of st.lastPacks || []) { const p = this.packIndex.packs.get(id); if (p && !cands.includes(p)) cands.push(p); }
-      const sentenceHits = (await bySentence).flatMap((l) => l.slice(0, sentenceHits()));
-      for (const h of sentenceHits) {
+      const fromSentences = (await bySentence).flatMap((l) => l.slice(0, sentenceHits()));
+      for (const h of fromSentences) {
         const c = byId.get(String(h.metadata.id || ""));
         const p = c ? this.packIndex.packs.get(this.packIndex.byUrl.get(c.url) || "") : undefined;
         if (p && !cands.includes(p)) cands.push(p);
       }
       if (sentences.length) noteTurn("sentences", sentences.length);
-      hitIds = [...hits, ...sentenceHits].map((h) => String(h.metadata.id || "")).filter(Boolean);
+      hitIds = [...hits, ...fromSentences].map((h) => String(h.metadata.id || "")).filter(Boolean);
       const scores = await scorePacks(convo, cands, hitIds);
       markTurn("packsScored");
       noteTurn("candidates", cands.map((p, i) => `${scores ? scores[i].toFixed(2) : "?"} ${p.title.slice(0, 60)}${p.url ? ` | ${p.url}` : ""}`));
