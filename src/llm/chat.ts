@@ -576,7 +576,7 @@ export class WebsiteChat {
   }
 
   /** A conversation already inside something - an order form, an on-page flow, a "which one?" question: its next step, or null. */
-  private async continueSession(messages: ChatMessage[], sessionKey: string, formState?: Record<string, string>, questionAnswered = false): Promise<ChatResponse | null> {
+  private async continueSession(messages: ChatMessage[], sessionKey: string, formState?: Record<string, string>, questionAnswered: boolean | string = false): Promise<ChatResponse | null> {
     const message = messages.findLast((m) => m.role === "user")?.content || "";
     const effectiveSessionKey = sessionKey;
     // An "in chat" flow (order / inquiry) in progress takes every message.
@@ -831,7 +831,7 @@ export class WebsiteChat {
       if (((q?.alsoAsks as JevNoulAnswer | undefined)?.noul ?? 0) >= 0.7) {
         const rtQ = await this.routeTurn(sanitizedMessages, question);
         const answer = await this.packsReply(sanitizedMessages, sessionKey, onToken, { rt: rtQ, extra: [BEHAVIOUR.answerInForm] });
-        const next = await this.continueSession(sanitizedMessages, sessionKey, formState, true);
+        const next = await this.continueSession(sanitizedMessages, sessionKey, formState, answer.message || true);
         if (next?.message) onToken(`\n\n${next.message}`);
         return { ...answer, message: next?.message ? `${answer.message}\n\n${next.message}` : answer.message, ...(next?.collect ? { collect: next.collect } : {}) };
       }
@@ -2109,7 +2109,7 @@ ${behaviour.map((b) => `- ${b}`).join("\n")}
     };
   }
 
-  private async runCollect(flow: FlowDefinition, s: CollectSession, sessionKey: string, message: string, questionAnswered = false, messages?: ChatMessage[]): Promise<ChatResponse> {
+  private async runCollect(flow: FlowDefinition, s: CollectSession, sessionKey: string, message: string, questionAnswered: boolean | string = false, messages?: ChatMessage[]): Promise<ChatResponse> {
     const llm = (system: string, user: string, maxTokens = 700) => this.backend.generate(system, [{ role: "user", content: user }], maxTokens);
     const status = (stage: NonNullable<ChatResponse["collect"]>["stage"]) => ({ flowId: flow.id, stage, missing: stage === "collecting" || stage === "confirming" ? missingLabels(flow, s) : [] });
     try {

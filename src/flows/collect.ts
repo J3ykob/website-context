@@ -303,7 +303,7 @@ export async function quickAnswer(s: CollectSession, message: string, prior: str
  */
 export type OrderPrice = () => Promise<{ text: string; check: (reply: string) => Promise<string | null> } | null>;
 
-export async function collectTurn(flow: FlowDefinition, s: CollectSession, message: string, brand: string, llm: Llm, knowledge?: (q: string) => string[] | Promise<string[]>, questionAnswered = false, price?: OrderPrice): Promise<CollectResult> {
+export async function collectTurn(flow: FlowDefinition, s: CollectSession, message: string, brand: string, llm: Llm, knowledge?: (q: string) => string[] | Promise<string[]>, questionAnswered: boolean | string = false, price?: OrderPrice): Promise<CollectResult> {
   s.at = Date.now();
   const fields = fieldsOf(flow);
   const prior = s.transcript.slice(-12).join("\n");
@@ -421,8 +421,11 @@ Output {"language": "...", "switched": false, "intent": "...", "values": {...}, 
   const shown = fields.filter((f) => (s.values[f.name] || "").trim());
   const replySystem = `You are the chat assistant of ${brand || "this business"}. Write the assistant's next chat message: short, friendly, no lists. Write it in ${language}; the field names in the task may be in another language - translate them into ${language}. Nothing is sent to the team until the customer confirms the summary - never say that anything was sent, passed on or booked${outcome === "send" ? " (except now: it is being passed on)" : ""}. If a field does not fit what the customer wants (e.g. a delivery address for a renovation job), ask for its sensible equivalent (e.g. the address of the job). Output only JSON.`;
   // The details so far, so the reply addresses the customer as they wrote (their name - "Pan/Pani gotowy/a" was written to "Jan").
+  // The answer this message goes under, as written (chat.ts): the model continues a text it can see - told only "an answer
+  // is above", it still opened with thanks ("Dziękuję za szczegóły!" in the middle of a reply, bostabeton_pl 2026-12-02).
+  const above = typeof questionAnswered === "string" && questionAnswered.trim() ? `Already written to the customer in this same reply (your message is added directly under it):\n"""${questionAnswered.trim().slice(-700)}"""\n` : "";
   const replyUser = `Customer's latest message: """${message.slice(0, 600)}"""
-Details the customer has given so far (to address them correctly - don't list them): ${JSON.stringify(s.values).slice(0, 800)}
+${above}Details the customer has given so far (to address them correctly - don't list them): ${JSON.stringify(s.values).slice(0, 800)}
 
 Your task: ${task}
 
