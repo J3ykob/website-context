@@ -821,14 +821,19 @@ export class WebsiteChat {
       const q = await jevAsk({ message: question }, {
         q: { type: "noul", instructions: "The customer is filling in an order or inquiry form in a chat. Is `message` a question to the business asking for information (price, availability, terms, how something works) rather than giving, correcting or declining details for the form?" },
         alsoAsks: { type: "noul", instructions: "Besides giving, correcting or declining details for the form, does `message` also ask the business something (a price, availability, a term, whether something is possible)?" },
+        gives: { type: "noul", instructions: "Does `message` give details for the form - a name, a phone number, an e-mail, an address or place, a date, a quantity, or what exactly they need?" },
       }, 3000).catch(() => null);
-      if (((q?.q as JevNoulAnswer | undefined)?.noul ?? 0) >= 0.75) {
+      // A question that comes with details is not "a question in the middle": answered alone, the details were never read
+      // and the reply said they had not been saved (helsen_pl, 2026-12-02: name, phone, place and date with "robicie też elektrykę?").
+      const gives = ((q?.gives as JevNoulAnswer | undefined)?.noul ?? 0) >= 0.7;
+      noteTurn("formMessage", { q: (q?.q as JevNoulAnswer | undefined)?.noul ?? null, alsoAsks: (q?.alsoAsks as JevNoulAnswer | undefined)?.noul ?? null, gives: (q?.gives as JevNoulAnswer | undefined)?.noul ?? null });
+      if (((q?.q as JevNoulAnswer | undefined)?.noul ?? 0) >= 0.75 && !gives) {
         const rtQ = await this.routeTurn(sanitizedMessages, question);
         return this.packsReply(sanitizedMessages, sessionKey, onToken, { rt: rtQ, extra: [BEHAVIOUR.midForm] });
       }
       // Details AND a question in one message: the form only took the details and said the team would answer with the order
       // (kamilkozielewicz, insanit, 2026-11-04 eval). The checked reply answers the question; the form then takes the details.
-      if (((q?.alsoAsks as JevNoulAnswer | undefined)?.noul ?? 0) >= 0.7) {
+      if (((q?.alsoAsks as JevNoulAnswer | undefined)?.noul ?? 0) >= 0.7 || (gives && ((q?.q as JevNoulAnswer | undefined)?.noul ?? 0) >= 0.75)) {
         const rtQ = await this.routeTurn(sanitizedMessages, question);
         const answer = await this.packsReply(sanitizedMessages, sessionKey, onToken, { rt: rtQ, extra: [BEHAVIOUR.answerInForm] });
         const next = await this.continueSession(sanitizedMessages, sessionKey, formState, answer.message || true);
