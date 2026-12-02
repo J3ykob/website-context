@@ -1616,6 +1616,9 @@ ${behaviour.map((b) => `- ${b}`).join("\n")}
           // A floor shop's October promotion was confirmed as still on in mid-November, with a total computed from it - the
           // reply itself gave its dates ("obowiązuje od 1 do 31 października 2026", 2026-11-15); the date is in the prompt.
           expired: { type: "noul", instructions: "Does `reply` present a promotion, offer, price or term as current or still available although the period `reply` itself gives for it ended before `today`?" },
+          // A form opened with this reply (answerAndCollect): the reply must say so. One that only gave our phone number left
+          // the form open unannounced, and the next message got the form's "we have noted your request" (bostabeton_pl, 2026-12-02).
+          ...(opts.formOpen ? { takesHere: { type: "noul", instructions: "Does `reply` say that the customer's order or request can be taken here in this chat, or ask the customer here for the details needed for it (e.g. a date, a place, a quantity, their contact details)? Only telling them to call or e-mail does not count." } as const } : {}),
           vouches: { type: "noul", instructions: "Does `reply` praise or vouch for another company (e.g. 'reliable', 'trusted', 'experienced', 'sprawdzona')?" },
           // W3: a wedding venue's chat gave a photographer's 3700 zł package as "the cheapest reportage we offer".
           ...(network ? { theirsAsOurs: { type: "noul", instructions: "Does `reply` present something that one of `network_businesses` offers - its service, product, package or price - as offered by us ('we offer', 'our', 'u nas', 'oferujemy', 'nasz')?" } as const } : {}),
@@ -1635,6 +1638,7 @@ ${behaviour.map((b) => `- ${b}`).join("\n")}
       if (!wantOffer && nl("offers") >= 0.6) problems.push("it offers to pass the question on to our team, which this reply must not do");
       if (!network && !answeredOwn && nl("denies") >= 0.6) problems.push("it says we do not offer or do something, although our information simply does not cover it");
       if (nl("contradicts") >= 0.6) problems.push("it contradicts itself");
+      if (opts.formOpen && checks && nl("takesHere") < 0.4) { noteTurn("takesHere", nl("takesHere")); problems.push("it does not tell the customer that their request can be taken here in this chat - after the answer, say so in one short sentence and ask for the first details still needed"); }
       if (nl("expired") >= 0.6) { noteTurn("expired", nl("expired")); problems.push("it presents an offer as current although the period it gives for it has already ended - say plainly that it has ended, give no total from it, and say the current price needs confirming with us"); }
       if (nl("promises") >= 0.6) problems.push("it offers or promises something this chat cannot do (checking availability, calculating, measuring, booking, calling back) - offer nothing of the kind");
       if (nl("meta") >= 0.6) problems.push("it talks about 'our information' / 'materials' / 'data' instead of speaking as the business");

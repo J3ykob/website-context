@@ -410,9 +410,11 @@ Output {"language": "...", "switched": false, "intent": "...", "values": {...}, 
   const asked = typeof read.question === "string" ? read.question.trim() : "";
   if (asked) s.values.notes = s.values.notes ? `${s.values.notes}; ${asked}` : asked; // the team still sees it
   // The chat answers a question asked along the way itself (chat.ts, before this reply); otherwise the team does, with the order.
-  if (asked && outcome !== "cancel") task += questionAnswered
-    ? " Their question has just been answered above this message: do not answer or mention it again - just continue with the details."
-    : " They also asked something: do not answer it and promise nothing (no prices, availability or dates); say the team will reply to it together with the order.";
+  // An answer written just above (chat.ts) - whether or not the form's own reading saw a question: this message continues
+  // it. It opened "Dziękujemy za wiadomość! Mamy zapisane zapytanie..." under the answer when the reading saw only details
+  // (bostabeton_pl, 2026-12-02).
+  if (questionAnswered && outcome !== "cancel") task += " An answer to what they asked has just been written above this message, and this message follows it as its continuation: no greeting or thanks, do not answer or mention the question again - just continue with the details.";
+  else if (asked && outcome !== "cancel") task += " They also asked something: do not answer it and promise nothing (no prices, availability or dates); say the team will reply to it together with the order.";
 
   // The reply as JSON: the message text, and (for the summary) the field names
   // translated into the customer's language.
