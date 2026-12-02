@@ -352,6 +352,10 @@ const unsureFallback = (): boolean => process.env.UNSURE_FALLBACK === "on" || tu
 // they go on with the customer's own words (the second search and the per-part shortlist are skipped this turn). The
 // coverage and the network still read the split.
 const SPLIT_WAIT_MS = Number(process.env.SPLIT_WAIT_MS) || 1500;
+// A reply that says "we have no information" is checked against the pages it was written from (docs/limits.md).
+// Under test: the "missed" variant only.
+const missedOn = (): boolean => process.env.CHECK_MISSED === "on" || turnVariant().includes("missed");
+const MISSED_SOURCE_CHARS = 70_000;
 // A message of several sentences: each of its longest SENTENCE_SEARCH_MAX sentences is searched on its own and the pages
 // of its first SENTENCE_HITS hits join the candidates (docs/limits.md). SEARCH_SENTENCES=off turns it off.
 const sentencesOn = (): boolean => process.env.SEARCH_SENTENCES !== "off";
@@ -1655,6 +1659,9 @@ ${behaviour.map((b) => `- ${b}`).join("\n")}
           // details below"; in Ukrainian "so I note nothing here") - 3 of 3 probes, 2026-12-02.
           ...(opts.inForm ? { aboutDetails: { type: "noul", instructions: "Does `reply` say anything about the customer's own details or their order/request as such - that they were noted, saved, not saved, will be shown, confirmed or passed on, or how to send them? (Answering what the customer asked, and addressing them by name, does not count.)" } as const } : {}),
           ...(opts.formOpen ? { takesHere: { type: "noul", instructions: "Does `reply` say that the customer's order or request can be taken here in this chat, or ask the customer here for the details needed for it (e.g. a date, a place, a quantity, their contact details)? Only telling them to call or e-mail does not count." } as const } : {}),
+          // "We have no information about it" written with the page that says it among the reply's pages: 3 of 4 probes at
+          // bostabeton_pl (a pump for screed; the page: "equipped with its own pump with a hose", 2026-12-02).
+          ...(missedOn() && !opts.noFacts && !network ? { saysUnknown: { type: "noul", instructions: "Does `reply` say that we have no information about something the customer asked - that we don't know it, don't state it on our website, or cannot confirm it?" } as const } : {}),
           vouches: { type: "noul", instructions: "Does `reply` praise or vouch for another company (e.g. 'reliable', 'trusted', 'experienced', 'sprawdzona')?" },
           // W3: a wedding venue's chat gave a photographer's 3700 zł package as "the cheapest reportage we offer".
           ...(network ? { theirsAsOurs: { type: "noul", instructions: "Does `reply` present something that one of `network_businesses` offers - its service, product, package or price - as offered by us ('we offer', 'our', 'u nas', 'oferujemy', 'nasz')?" } as const } : {}),
@@ -1669,6 +1676,14 @@ ${behaviour.map((b) => `- ${b}`).join("\n")}
         noteTurn("factCheckUnavailable", true);
         safeRewrite = true;
         problems.push("our fact check is unavailable right now, so it cannot be sent as it is: keep only the business's name, phone, e-mail, address and opening hours exactly as in the official info, say briefly that you can't confirm other details in the chat at the moment, and give our phone or e-mail for the rest");
+      }
+      // Only then the second question, with the pages the reply was written from (one more Jev call, on such replies only).
+      if (nl("saysUnknown") >= 0.6) {
+        const src = this.verifySources(sources, messages, 20000).join("\n\n").slice(0, MISSED_SOURCE_CHARS);
+        const m = src ? await jevAsk({ conversation: convo, reply: text, sources: src }, { covered: { type: "noul", instructions: "`reply` says that we have no information about something the customer asked. Do `sources` (the business's own information) contain a sentence that answers it or bears directly on it - about the very thing asked, not just the same broad topic?" } }, 6000).catch(() => null) : null;
+        const covered = (m?.covered as JevNoulAnswer | undefined)?.noul ?? 0;
+        noteTurn("missed", { saysUnknown: nl("saysUnknown"), covered });
+        if (covered >= 0.7) problems.push("it says we have no information about something our information does speak to - find the sentence about it in our information and answer that part from it (quote the sentence if it does not answer directly), instead of saying we don't have it");
       }
       const factProblemAt = problems.length; // the unsupported statements go here once the amounts are checked (below)
       if (!wantOffer && nl("offers") >= 0.6) problems.push("it offers to pass the question on to our team, which this reply must not do");
