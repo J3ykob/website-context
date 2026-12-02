@@ -426,6 +426,7 @@ const NETWORK_SEARCH: Record<string, string> = { pl: "Sprawdzam firmy w sieci Wh
 
 // What the fact check is told when a form opens with the reply: the reply's "I can take the order here" is true of this
 // chat, not of the website - the check called it unsupported and the rewrite took it out (bostabeton_pl, 2026-12-02).
+const PARTS_SEARCH_MAX = 4; // searches by the request's parts per turn (docs/limits.md)
 const FORM_HERE = "About this chat: the customer's order or request can be taken here in this chat - the chat asks for the details and passes them on to our team once the customer has confirmed them.";
 
 export class WebsiteChat {
@@ -1082,7 +1083,10 @@ export class WebsiteChat {
     const alone = followup && query !== question && process.env.SEARCH_OWN_QUESTION !== "off";
     const [own, first, parts] = await Promise.all([alone ? search(question) : Promise.resolve([]), search(query), partsP]);
     const lists = [own, first];
-    if (parts.length) { lists.push(await search(parts.join("\n"))); noteTurn("parts", parts); }
+    // Each part is searched on its own (up to PARTS_SEARCH_MAX): joined into one query, the first part led it - "a pump
+    // for the screed", asked after the screed itself and with an address, never brought the mobile plant's page (which has
+    // the pump) among the candidates in Ukrainian, while the address brought seven plant-location pages (bostabeton_pl, 2026-12-02).
+    if (parts.length) { lists.push(...(await Promise.all(parts.slice(0, PARTS_SEARCH_MAX).map((p) => search(p))))); noteTurn("parts", parts); }
     let hits = first;
     if (lists.filter((l) => l.length).length > 1) {
       // The searches' hits by rank, taken in turn (each list keeps its order), each passage once.
