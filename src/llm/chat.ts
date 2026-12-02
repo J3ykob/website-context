@@ -20,7 +20,7 @@ import { validateInput } from "../security/input-guard.js";
 import type { EcosystemMatch } from "../ecosystem/ask.js";
 import { route as routeMessage, type Route as TurnRoute } from "./router.js";
 import { guessLang } from "./lang.js";
-import { buildPackIndex, candidatePacks, scorePacks, renderPacks, pocketScores, pocketPacks, pocketFloor, POCKET_BUDGET, renderState, BEHAVIOUR, behaviourName, type Pack, type PackIndex, type PackState } from "./packs.js";
+import { buildPackIndex, topicPagesChecked, candidatePacks, scorePacks, renderPacks, pocketScores, pocketPacks, pocketFloor, POCKET_BUDGET, renderState, BEHAVIOUR, behaviourName, type Pack, type PackIndex, type PackState } from "./packs.js";
 import { isQuestionFlow } from "../flows/collect-store.js";
 import { setMemory as setProjectMemory } from "../projects/store.js";
 import { type OfferLang, jevPassageRelevance, jevPickOption, jevEnabled, splitStatements, jevUnsupportedStatements, jevAsk, type JevNoulAnswer } from "./jev.js";
@@ -1080,7 +1080,11 @@ export class WebsiteChat {
   /** Our pages for a turn: the search (and a second one with the request's parts), the candidate packs scored with the
    * conversation, the best rendered whole (src/llm/packs.ts). */
   private async turnKnowledge(convo: string, question: string, query: string, followup: boolean, partsP: Promise<string[]>, st: PackState, previous?: string): Promise<Knowledge> {
-    if (this.packIndex === undefined) this.packIndex = buildPackIndex(this.knowledgeCatalog, new Set(this.context.siteMap.filter((p) => p.type === "article").map((p) => p.url)));
+    if (this.packIndex === undefined) {
+      const index = this.packIndex = buildPackIndex(this.knowledgeCatalog, new Set(this.context.siteMap.filter((p) => p.type === "article").map((p) => p.url)));
+      // Once per loaded business: the pages standing for its large general topics, checked (TOPIC_PAGES_CHECK=off: as before).
+      if (index && this.knowledgeCatalog && process.env.TOPIC_PAGES_CHECK !== "off") await topicPagesChecked(index, this.knowledgeCatalog).catch((e) => console.warn(`[packs] ${this.context.tenantId}: topic pages not checked - ${(e as Error).message}`));
+    }
     if (pocketOn() && this.packIndex) { const k = await this.pocketKnowledge(question, previous).catch(() => null); if (k) return k; noteTurn("pocket", "no answer - usual selection"); }
     // A second search with the request's parts finds the pages that the customer's own words or language miss - a
     // Ukrainian "віброплита" found no compactor page (2026-11-04).

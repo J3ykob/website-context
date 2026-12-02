@@ -20,17 +20,27 @@ export interface Pack { id: string; title: string; url: string; catalogs: string
 // Blog posts, news and guides describe a topic in general - read as the offer they made the bot claim
 // grades and services the business doesn't sell ("up to C90/105" from a concrete blog post).
 const ARTICLE_URL = /\/(blog|aktualnosci|aktualności|news|nowosci|poradnik|poradniki|porady|artykul|artykuly|wpis|article|articles|baza-wiedzy)(\/|$|-)/i;
-export interface PackIndex { packs: Map<string, Pack>; byUrl: Map<string, string>; topics: Map<string, string>; topicPages?: Map<string, string[]> }
+export interface PackIndex { packs: Map<string, Pack>; byUrl: Map<string, string>; topics: Map<string, string>; topicPages?: Map<string, string[]>; /** a large topic's pages by how much of it they hold, for topicPagesChecked */ topicPool?: Map<string, string[]> }
 
 // Topics small enough to be one pack across all pages (everything about contact, all locations).
 const TOPIC_MAX_CHARS = 9000;
 const TOPIC_CATALOGS = new Set(["contact", "locations", "policies", "people"]);
 // A topic too large for one pack is stood for by this many of its pages (the ones holding most of it).
 const TOPIC_PAGES = 2;
+// The pages that hold most of a large topic are not always about it: the passages' topics are one choice each among a
+// dozen, and on Romax 118 of the 158 "locations" passages were blog article openings ("Autor: ..., Data dodania: ...") -
+// the two pages judged every turn for locations were posts about mirrors and herringbone floors, and no showroom page
+// (2026-12-02). So the TOPIC_POOL pages holding most of the topic are shown to Jev once, and those whose main subject
+// it is - at most TOPIC_PAGES_CHECKED - stand for it (docs/limits.md).
+const TOPIC_POOL = 40;
+const TOPIC_PAGES_CHECKED = 8;
 // The general topics judged every turn on a large site, whatever the search found: on a shop of 600 product pages
 // titled "... z dostawą, cena", "ile kosztuje dostawa" returned 20 product pages and the terms page (19,5 zł) was
 // never judged - the bot said the site gives no delivery fee (hiring suite on sweet_home_pl, 2026-11-23).
 const ALWAYS_TOPICS = ["contact", "locations", "policies"];
+
+// A small site: every pack is judged every turn (candidatePacks).
+const SMALL_SITE_PACKS = 18;
 
 const norm = (t: string) => t.replace(/\s+/g, " ").trim().toLowerCase().slice(0, 160);
 
@@ -41,6 +51,7 @@ export function buildPackIndex(catalog: KnowledgeCatalog | null, articles?: Set<
   const byUrl = new Map<string, string>();
   const topics = new Map<string, string>();
   const topicPages = new Map<string, string[]>();
+  const topicPool = new Map<string, string[]>();
   const add = (p: Pack, c: CatalogChunk) => {
     const k = norm(c.content);
     if (p.chunks.some((x) => norm(x.content) === k)) return; // the same footer on every page once
@@ -64,9 +75,33 @@ export function buildPackIndex(catalog: KnowledgeCatalog | null, articles?: Set<
     // all addresses), so the topic is still judged every turn.
     const share = new Map<string, number>();
     for (const c of members) { const id = byUrl.get(c.url || `#${c.catalogId}`)!; share.set(id, (share.get(id) || 0) + c.content.length); }
-    topicPages.set(def.id, [...share].sort((a, b) => b[1] - a[1]).slice(0, TOPIC_PAGES).map(([id]) => id));
+    const byShare = [...share].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+    topicPages.set(def.id, byShare.slice(0, TOPIC_PAGES));
+    topicPool.set(def.id, byShare.slice(0, TOPIC_POOL));
   }
-  return { packs, byUrl, topics, topicPages };
+  return { packs, byUrl, topics, topicPages, topicPool };
+}
+
+/** The pages standing for each large topic, checked once by Jev (text -> structure): those whose main subject the topic
+ * is. A topic none of whose pages passes, or with Jev unavailable, keeps the pages holding most of it. */
+export async function topicPagesChecked(index: PackIndex, catalog: KnowledgeCatalog): Promise<void> {
+  if (index.packs.size <= SMALL_SITE_PACKS) return; // every pack is a candidate there anyway
+  await Promise.all([...(index.topicPool || [])].map(async ([topic, ids]) => {
+    const def = catalog.catalogs.find((c) => c.id === topic);
+    const pages = ids.map((id) => index.packs.get(id)).filter((p): p is Pack => !!p);
+    if (!def || pages.length <= TOPIC_PAGES) return;
+    const state: Record<string, unknown> = {};
+    const questions: Record<string, JevQuestion> = {};
+    pages.forEach((p, i) => {
+      state[`page${i}`] = `${p.title}${p.url ? ` (${p.url})` : ""}: ${p.chunks.map((c) => siteText(c.content)).join("\n\n").slice(0, 1500)}`;
+      questions[`p${i}`] = { type: "noul", instructions: `Is the MAIN subject of \`page${i}\` (a page of a business's website) this, about the business itself: ${def.description} A page mainly about something else (an article, a product, another company) that only mentions it is no.` };
+    });
+    const a = await jevAsk(state, questions, 15000).catch(() => null);
+    if (!a) return;
+    const kept = pages.map((p, i) => ({ id: p.id, s: (a[`p${i}`] as JevNoulAnswer | undefined)?.noul ?? 0 })).filter((x) => x.s >= 0.5).slice(0, TOPIC_PAGES_CHECKED);
+    console.log(`[packs] topic ${topic}: ${kept.length} of ${pages.length} pages are about it${kept.length ? "" : " - the pages holding most of it kept"}`);
+    if (kept.length) index.topicPages!.set(topic, kept.map((x) => x.id));
+  }));
 }
 
 /** Candidate packs for this turn: the pages of the passages vector search found, best first, plus the
@@ -88,7 +123,7 @@ export function candidatePacks(index: PackIndex, hits: { content?: string; metad
   };
   // A small site: every pack is judged (search had ranked the services page out of a 25-passage site) - and the
   // owner's own entries the search found with them (they were left out: "wyceny" typed in the panel, 2026-11-18).
-  if (index.packs.size <= 18) {
+  if (index.packs.size <= SMALL_SITE_PACKS) {
     for (const h of hits) looseHit(h);
     const all = [...index.packs.values()];
     const rank = (p: Pack) => { const i = hits.findIndex((h) => String(h.metadata.url || "") === p.url); return i < 0 ? 999 : i; };
