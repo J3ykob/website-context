@@ -354,11 +354,14 @@ const unsureFallback = (): boolean => process.env.UNSURE_FALLBACK === "on" || tu
 const SPLIT_WAIT_MS = Number(process.env.SPLIT_WAIT_MS) || 1500;
 // A message of several sentences: each of its longest SENTENCE_SEARCH_MAX sentences is searched on its own and the pages
 // of its first SENTENCE_HITS hits join the candidates (docs/limits.md). SEARCH_SENTENCES=off turns it off.
-// How many of the scored pages go to the reply (test variant "pages-N" tries another number).
-const PACKS_USED = 4;
+// Pages sent to the reply: the best PACKS_USED at >= 0.5, each first given PACK_SHARE characters of the budget
+// (matched passages first), the rest of the budget then going to the best pages. With 4 whole pages one long page
+// (a 40,000-character catalogue) took the whole budget and the terms page did not fit. docs/limits.md.
+// Test variant "pages-N-C" tries other numbers (C = 0: whole pages in order, as before).
+const PACKS_USED = Number(process.env.PACKS_USED) || 8;
+const PACK_SHARE = Number(process.env.PACK_SHARE) || 10000;
 const packsUsed = (): number => { const m = /pages-(\d+)/.exec(turnVariant()); return m ? Number(m[1]) : PACKS_USED; };
-// Test variant "pages-N-C": each page first gets up to C characters, so one long page does not take the whole budget.
-const packShare = (): number | undefined => { const m = /pages-\d+-(\d+)/.exec(turnVariant()); return m ? Number(m[1]) : undefined; };
+const packShare = (): number | undefined => { const m = /pages-\d+-(\d+)/.exec(turnVariant()); return (m ? Number(m[1]) : PACK_SHARE) || undefined; };
 const sentencesOn = (): boolean => process.env.SEARCH_SENTENCES !== "off";
 const SENTENCE_SEARCH_MAX = 4;
 const SENTENCE_HITS = 5;
