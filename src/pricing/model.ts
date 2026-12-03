@@ -858,6 +858,10 @@ export function renderQuote(catalog: Catalog, quotes: Quote[], assumed: string[]
     const tt = (t?: Quote["total"]) => (t ? `${zl(t.min)}${t.max != null && t.max !== t.min ? ` - ${zl(t.max)}` : ""}` : "not priced");
     const body = totals.length > 1 && totals.some((t) => t?.min !== q.total!.min || t?.max !== q.total!.max) ? totals.map((t, k) => `${READING[k]}: ${tt(t)}`).join("; ") : tt(q.total);
     const line = open.length ? `Total of the priced lines only (without ${open.map((l) => name(l.item)).join(", ")}): ${body}` : `Total: ${body}`;
+    // The priced lines come to nothing (a free pickup next to a cake with no amount here): no total at all - "Total
+    // of the priced lines only: 0 PLN" was given to the customer as the order's cost, 0 zł (Sweet Home, 2026-12-02).
+    const nothing = open.length > 0 && quotes.every((x) => !x.total || (!x.total.min && !x.total.max));
+    if (nothing) { lines.push(`No total: ${open.map((l) => name(l.item)).join(", ")} ${open.length > 1 ? "have" : "has"} no amount computed here.`); return { text: lines.join("\n"), covered: false, facts, missing: main.filter((l) => l.status === "needs").length }; }
     lines.push(line);
     const amountsIn = (t?: Quote["total"]) => [...new Set((t ? [t.min, t.max] : []).filter((x): x is number => typeof x === "number" && Number.isFinite(x)))];
     if (totals.length > 1 && totals.some((t) => t?.min !== q.total!.min || t?.max !== q.total!.max)) totals.forEach((t, k) => { if (amountsIn(t).length) facts.push({ item: TOTAL_ITEM, kind: "computed", ...readingOf(k), amounts: amountsIn(t), line }); });

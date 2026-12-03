@@ -23,7 +23,7 @@ import { guessLang } from "./lang.js";
 import { buildPackIndex, topicPagesChecked, candidatePacks, scorePacks, renderPacks, pocketScores, pocketPacks, pocketFloor, POCKET_BUDGET, renderState, BEHAVIOUR, behaviourName, type Pack, type PackIndex, type PackState } from "./packs.js";
 import { isQuestionFlow } from "../flows/collect-store.js";
 import { setMemory as setProjectMemory } from "../projects/store.js";
-import { type OfferLang, jevPassageRelevance, jevPickOption, jevEnabled, splitStatements, jevUnsupportedStatements, jevAsk, type JevNoulAnswer } from "./jev.js";
+import { type OfferLang, jevPassageRelevance, jevPickOption, jevEnabled, splitStatements, jevUnsupportedStatements, jevBearing, jevAsk, type JevNoulAnswer } from "./jev.js";
 import { retrieveFromCatalog, lexicalSnippets, type KnowledgeCatalog, type CatalogChunk } from "../knowledge/catalog.js";
 import { buildLinkIndex, guardLinks, type LinkIndex } from "./link-guard.js";
 import { findOfferItems, matchItems, type ItemMatch } from "../offer/search.js";
@@ -1636,7 +1636,7 @@ ${behaviour.map((b) => `- ${b}`).join("\n")}
     // dropped the carp line the code had priced at 80 zł); otherwise the computed lines its draft gave.
     const keepAll = behaviour.includes(BEHAVIOUR.simpleCalc);
     let keptFirst: string[] | null = null; // the computed lines the first blocked draft gave: kept through every rewrite
-    const check = async (text: string): Promise<{ problems: string[]; offers: number; keep: string[]; factual?: boolean }> => {
+    const check = async (text: string): Promise<{ problems: string[]; offers: number; keep: string[]; factual?: boolean; unsupported?: string[] }> => {
       const problems: string[] = [];
       if (!text.trim()) return { problems: ["it is empty - write the reply"], offers: 0, keep: [] };
       const statements = splitStatements(text);
@@ -1731,7 +1731,7 @@ ${behaviour.map((b) => `- ${b}`).join("\n")}
       if (bad.length) problems.splice(factProblemAt, 0, `these statements are not supported by our information (remove or correct them): ${bad.map((b) => `"${b}"`).join("; ")}`);
       // Facts wrong (not only form): what the unsure fallback acts on when it is still so after the rewrites.
       const factual = bad.length > 0 || !!amounts?.wrong.length;
-      return { problems, offers: nl("offers"), keep, factual };
+      return { problems, offers: nl("offers"), keep, factual, unsupported: bad };
     };
     let final = raw;
     let verdict = await check(raw);
@@ -1740,8 +1740,18 @@ ${behaviour.map((b) => `- ${b}`).join("\n")}
       noteTurn(`blocked${round + 1}`, { problems: verdict.problems, draft: final.slice(0, 1500) });
       console.log(`[packs] ${this.context.tenantId}: reply blocked (round ${round + 1}, ${verdict.problems.length}): ${verdict.problems.map((p) => p.slice(0, 90)).join(" | ")}`);
       const fix = `${system}\n\n## CORRECTION\nYour previous reply was:\n"""\n${final.slice(0, 2500)}\n"""\nIt cannot be sent because ${verdict.problems.join("; and ")}. Write the reply again, keeping everything that was right - as the only reply: never mention, correct or apologise for an earlier version.${verdict.keep.length ? ` It must still give these amounts computed for the customer's request, as they are: ${verdict.keep.join("; ")}.` : ""}`;
+      // Test variant "evidence": the rewrite of unsupported statements gets the passages of this turn that state the
+      // fact they are about (chosen by Jev) - a blocked "I don't have the NIP" was rewritten twice into the same denial
+      // with the NIP on a page it had been given (dachywarszawa, 2026-12-02).
+      let evidence = "";
+      if (turnVariant().includes("evidence") && verdict.unsupported?.length && passages.length) {
+        const ev = await jevBearing(verdict.unsupported, passages.map((x) => x.slice(0, 4000))).catch(() => null);
+        const top = ev ? passages.map((x, i) => ({ x, s: ev[i] })).filter((y) => y.s >= 0.6).sort((y, z) => z.s - y.s).slice(0, 3) : [];
+        noteTurn(`evidence${round + 1}`, ev ? top.map((y) => `${y.s.toFixed(2)} ${y.x.slice(0, 160)}`) : "unavailable");
+        if (top.length) evidence = `\n\nWhat our information above says on what the unsupported statements are about - correct them from it; where it does not settle them, leave them out:\n${top.map((y) => `"""\n${y.x.slice(0, 4000)}\n"""`).join("\n")}`;
+      }
       let again = "";
-      try { again = (await this.backend.generate(fix, messages, this.maxTokens)).trim(); } catch {}
+      try { again = (await this.backend.generate(fix + evidence, messages, this.maxTokens)).trim(); } catch {}
       if (!again) break;
       final = again;
       verdict = await check(final);

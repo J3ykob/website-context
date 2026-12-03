@@ -276,6 +276,13 @@ describe("a line the program has no amount for, in the business's own quote", ()
     expect(own).not.toContain("nie jest podana");
     expect(own).toContain("190");
   });
+  it("gives no total when the priced lines come to nothing (a free pickup next to an item with no amount)", () => {
+    const free = [{ lines: [{ item: "cake", status: "on_request" as const }, { item: "delivery", status: "price" as const, amount: 0 }], total: { min: 0, max: 0 } }];
+    const r = renderQuote(cat, free, [], true);
+    expect(r.text).toContain("No total: Tort has no amount computed here.");
+    expect(r.text).not.toContain("Total of the priced lines");
+    expect(r.facts.some((f) => f.item === "the request's total")).toBe(false);
+  });
   it("another business's quote keeps the wording and the note (its pages are not in the prompt)", () => {
     expect(renderQuote(cat, quote).text).toContain("Dostawa: price on request (cena nie jest podana na stronach)");
   });
