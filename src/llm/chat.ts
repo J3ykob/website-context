@@ -1266,6 +1266,7 @@ export class WebsiteChat {
       const quoted = await work.quote;
       const modelQuote = quoted && (quoted.facts.length || quoted.missing) ? quoted : null;
       if (quoted) noteTurn("modelQuote", `${modelQuote ? "" : "(no amount - left out) "}${quoted.text.slice(0, 600)}`);
+      if (quoted?.reads) noteTurn("quoteReads", quoted.reads.map((x) => JSON.stringify(x).slice(0, 1500)));
       // The products / offer items this message is about.
       const judged = await work.products;
       const products = judged?.items || [];
@@ -1750,6 +1751,8 @@ ${behaviour.map((b) => `- ${b}`).join("\n")}
       final = again;
       verdict = await check(final);
     }
+    // What the reply that is sent is still held against after its rewrites (the turn's debug record).
+    if (verdict.problems.length) noteTurn("leftFlagged", verdict.problems.map((p) => p.slice(0, 600)));
     // Still unsupported or wrong after the rewrites (UNSURE_FALLBACK): not sent. In its place: we don't have that
     // information, and the offer to pass the question on - worded by the model from no facts but the official info.
     if (verdict.factual && unsureFallback() && !opts.noFacts && !opts.formOpen && !network) {

@@ -802,7 +802,7 @@ export const TOTAL_ITEM = "the request's total";
  * price, or is included in another one - computed by the business's program, so the chat can give it, chat.ts); every
  * computed amount with its line; how many lines still need an input.
  */
-export interface QuoteResult { text: string; covered: boolean; facts: QuoteFact[]; missing: number }
+export interface QuoteResult { text: string; covered: boolean; facts: QuoteFact[]; missing: number; /** every reading of the message this quote was chosen from, the quoted one first (the turn's debug record) */ reads?: Request[] }
 
 /**
  * A read request priced: every period and conversion counted (src/pricing/quantity.ts) and the program run once per
@@ -984,6 +984,7 @@ export async function quoteResult(pb: PricingBusiness, convo: string, opts: { no
     // class) - its line then showed the bare id ("dojazd_poza_warszawe: no amount", 2026-11-29).
     const names = { ...catalog, items: [...catalog.items, ...catalogOf(pb).items] };
     const r = renderQuote(names, quotes, assumed, !!opts.own);
+    r.reads = [read1, ...reads.filter((x) => x !== read1)];
     // Each other way is a request of its own: its lines never meet the first way's in one program run (a package
     // there made the single services beside it "included", and the total mixed the two - 700 zł for 1400 zł).
     const others = await Promise.all((request.ways || []).map(async (w) => { const p = await priceRequest(pb, { context: request.context, lines: w.lines }, await unitsP); return { what: w.what, r: renderQuote(names, p.quotes, p.assumed, !!opts.own) }; }));
