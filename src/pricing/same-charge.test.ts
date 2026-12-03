@@ -69,3 +69,24 @@ describe("the order items of separately built parts, merged once at the build", 
     jev.down = false;
   });
 });
+
+// One part has the delivery as a choice of the product, another as an order item of its own.
+const code = (body: string) => `const catalog = {}; function needs() { return []; } function quote(r) { var out = r.lines.map(function (l) { ${body} }); return { lines: out, total: null, rules: [] }; }`;
+const inside = (extra: number, order = true): PricingBusiness => ({ tenantId: "t", hash: "", builtAt: "", model: "", costUsd: 0, missing: [], same: [], parts: [
+  { catalog: { business: "x", currency: "PLN", shared: [], items: [{ id: "voucher", name: "Voucher prezentowy na lekcje", inputs: [{ name: "form", meaning: "", type: "choice", options: ["pdf", "locker"] }] }] }, code: code(`return { item: l.item, status: "price", amount: l.inputs.form === "locker" ? 915.99 : 899 };`), source: "", model: "" },
+  { catalog: { business: "x", currency: "PLN", shared: [], items: [{ id: "wysylka", name: "Wysyłka do paczkomatu", inputs: [], order }] }, code: code(`return { item: l.item, status: "price", amount: ${extra} };`), source: "", model: "" },
+] as any });
+const ask = (form: string) => ({ context: {}, lines: [{ item: "voucher", inputs: { form } }, { item: "wysylka", inputs: {} }] });
+
+describe("an order's charge asked for beside a line whose amount already has it", () => {
+  it("is counted once and shown as included", async () => {
+    const q = await quoteBusiness(inside(16.99), ask("locker"));
+    expect(q.total).toEqual({ min: 915.99, max: 915.99 });
+    expect(q.lines.find((l) => l.item === "wysylka")).toMatchObject({ status: "included", note: "already counted in the amount of Voucher prezentowy na lekcje" });
+  });
+  it("stays a line of its own when the product's amount does not have it", async () => {
+    expect((await quoteBusiness(inside(16.99), ask("pdf"))).total).toEqual({ min: 915.99, max: 915.99 });
+    expect((await quoteBusiness(inside(25), ask("locker"))).total).toEqual({ min: 940.99, max: 940.99 });
+    expect((await quoteBusiness(inside(16.99, false), ask("locker"))).total).toEqual({ min: 932.98, max: 932.98 });
+  });
+});

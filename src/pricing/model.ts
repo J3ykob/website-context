@@ -645,6 +645,23 @@ export async function quoteBusiness(pb: PricingBusiness, request: Request): Prom
     if (others.length && (await sameCharge(pb, a, partOf(a), others.map((x) => ({ line: x, part: partOf(x) })))).some(Boolean)) lines.splice(lines.indexOf(a), 1);
   }
   }
+  // An order's charge asked for as a line of its own that another line's amount already has. Parts are built apart:
+  // one has the delivery as a choice of the product (a voucher "printed, sent to a parcel locker": 915,99 zł), another
+  // as an order item (16,99 zł). The reader asked for both - 932,98 zł in 5 of 8 reads (aniatkaczyk_pl, 2026-12-03).
+  // Structure only: the charge is an order item of its part, and the other part's program gives the product exactly
+  // that much less with another option of one of its choices - the charge is in the amount, its line stays as "included".
+  const itemOf = (l: QuoteLine) => pb.parts[partOf(l)]?.catalog.items.find((i) => i.id === l.item);
+  for (const b of lines.filter((l) => l.status === "price" && l.amount! > 0 && !added.has(l) && !!(itemOf(l) as { order?: boolean } | undefined)?.order)) {
+    for (const a of lines.filter((l) => l !== b && l.status === "price" && partOf(l) !== partOf(b))) {
+      const given = request.lines.find((x) => x.item === a.item)?.inputs || {};
+      const tries = (itemOf(a)?.inputs || []).filter((x) => x.type === "choice" && given[x.name] != null).flatMap((x) => (x.options || []).filter((o) => o !== given[x.name]).map((o) => ({ ...given, [x.name]: o })));
+      const without = await Promise.all(tries.map(async (inputs) => ((await run(pb.parts[partOf(a)].code, "quote", { context: request.context, lines: [{ item: a.item, inputs }] }).catch(() => null)) as Quote | null)?.lines?.find((l) => l.item === a.item && l.status === "price")?.amount));
+      if (!without.some((w) => w != null && Math.abs(a.amount! - w - b.amount!) < 0.005)) continue;
+      b.note = `already counted in the amount of ${itemOf(a)?.name || a.item}`;
+      b.status = "included"; delete b.amount;
+      break;
+    }
+  }
   for (const l of request.lines) if (!lines.some((x) => x.item === l.item)) lines.push({ item: l.item, status: "not_offered", need: l.need });
   // One line per need in the total: the cheapest priced alternative (by its lower amount).
   const low = (l: QuoteLine) => (l.status === "price" ? l.amount! : l.status === "range" ? l.min! : Infinity);
