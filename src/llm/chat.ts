@@ -23,7 +23,7 @@ import { guessLang } from "./lang.js";
 import { buildPackIndex, topicPagesChecked, candidatePacks, scorePacks, renderPacks, pocketScores, pocketPacks, pocketFloor, POCKET_BUDGET, renderState, BEHAVIOUR, behaviourName, type Pack, type PackIndex, type PackState } from "./packs.js";
 import { isQuestionFlow } from "../flows/collect-store.js";
 import { setMemory as setProjectMemory } from "../projects/store.js";
-import { type OfferLang, jevPassageRelevance, jevPickOption, jevEnabled, splitStatements, jevUnsupportedStatements, jevBearing, jevAsk, type JevNoulAnswer } from "./jev.js";
+import { type OfferLang, jevPassageRelevance, jevPickOption, jevEnabled, splitStatements, jevUnsupportedStatements, jevAsk, type JevNoulAnswer } from "./jev.js";
 import { retrieveFromCatalog, lexicalSnippets, type KnowledgeCatalog, type CatalogChunk } from "../knowledge/catalog.js";
 import { buildLinkIndex, guardLinks, type LinkIndex } from "./link-guard.js";
 import { findOfferItems, matchItems, type ItemMatch } from "../offer/search.js";
@@ -1636,7 +1636,7 @@ ${behaviour.map((b) => `- ${b}`).join("\n")}
     // dropped the carp line the code had priced at 80 zł); otherwise the computed lines its draft gave.
     const keepAll = behaviour.includes(BEHAVIOUR.simpleCalc);
     let keptFirst: string[] | null = null; // the computed lines the first blocked draft gave: kept through every rewrite
-    const check = async (text: string): Promise<{ problems: string[]; offers: number; keep: string[]; factual?: boolean; unsupported?: string[] }> => {
+    const check = async (text: string): Promise<{ problems: string[]; offers: number; keep: string[]; factual?: boolean }> => {
       const problems: string[] = [];
       if (!text.trim()) return { problems: ["it is empty - write the reply"], offers: 0, keep: [] };
       const statements = splitStatements(text);
@@ -1667,6 +1667,9 @@ ${behaviour.map((b) => `- ${b}`).join("\n")}
           // details below"; in Ukrainian "so I note nothing here") - 3 of 3 probes, 2026-12-02.
           ...(opts.inForm ? { aboutDetails: { type: "noul", instructions: "Does `reply` say anything about the customer's own details or their order/request as such - that they were noted, saved, not saved, will be shown, confirmed or passed on, or how to send them? (Answering what the customer asked, and addressing them by name, does not count.)" } as const } : {}),
           ...(opts.formOpen ? { takesHere: { type: "noul", instructions: "Does `reply` say that the customer's order or request can be taken here in this chat, or ask the customer here for the details needed for it (e.g. a date, a place, a quantity, their contact details)? Only telling them to call or e-mail does not count." } as const } : {}),
+          // A later reply took back a right fact an earlier one gave ("earlier I gave the NIP ..., I should not have" - the NIP
+          // was right and checked; this message's pages just did not hold it): dachywarszawa-3 in 2 of 3 runs, liliowa-1 (2026-12-02).
+          ...(messages.some((m) => m.role === "assistant") ? { retracts: { type: "noul", instructions: "Does `reply` take back, correct, apologise for or cast doubt on something OUR earlier reply in `conversation` said (e.g. 'earlier I gave ..., but I cannot confirm it', 'I should not have said'), although the customer's latest message does not question it?" } as const } : {}),
           vouches: { type: "noul", instructions: "Does `reply` praise or vouch for another company (e.g. 'reliable', 'trusted', 'experienced', 'sprawdzona')?" },
           // W3: a wedding venue's chat gave a photographer's 3700 zł package as "the cheapest reportage we offer".
           ...(network ? { theirsAsOurs: { type: "noul", instructions: "Does `reply` present something that one of `network_businesses` offers - its service, product, package or price - as offered by us ('we offer', 'our', 'u nas', 'oferujemy', 'nasz')?" } as const } : {}),
@@ -1686,6 +1689,7 @@ ${behaviour.map((b) => `- ${b}`).join("\n")}
       if (!wantOffer && nl("offers") >= 0.6) problems.push("it offers to pass the question on to our team, which this reply must not do");
       if (!network && !answeredOwn && nl("denies") >= 0.6) problems.push("it says we do not offer or do something, although our information simply does not cover it");
       if (nl("contradicts") >= 0.6) problems.push("it contradicts itself");
+      if (nl("retracts") >= 0.6) { noteTurn("retracts", nl("retracts")); problems.push("it takes back or doubts something an earlier reply of ours said - every earlier reply was checked against our information when it was sent (each message is answered from different pages of it): leave earlier replies as they are and answer only the customer's latest message"); }
       if (opts.inForm && nl("aboutDetails") >= 0.6) { noteTurn("aboutDetails", nl("aboutDetails")); problems.push("it talks about the customer's details or their request (noted, shown, confirmed, passed on) - leave all of that out: the form's own message follows this reply and does it; keep only the answer to what they asked"); }
       if (opts.formOpen && checks && nl("takesHere") < 0.4) { noteTurn("takesHere", nl("takesHere")); problems.push("it does not tell the customer that their request can be taken here in this chat - after the answer, say so in one short sentence and ask for the first details still needed"); }
       if (nl("expired") >= 0.6) { noteTurn("expired", nl("expired")); problems.push("it presents an offer as current although the period it gives for it has already ended - say plainly that it has ended, give no total from it, and say the current price needs confirming with us"); }
@@ -1731,7 +1735,7 @@ ${behaviour.map((b) => `- ${b}`).join("\n")}
       if (bad.length) problems.splice(factProblemAt, 0, `these statements are not supported by our information (remove or correct them): ${bad.map((b) => `"${b}"`).join("; ")}`);
       // Facts wrong (not only form): what the unsure fallback acts on when it is still so after the rewrites.
       const factual = bad.length > 0 || !!amounts?.wrong.length;
-      return { problems, offers: nl("offers"), keep, factual, unsupported: bad };
+      return { problems, offers: nl("offers"), keep, factual };
     };
     let final = raw;
     let verdict = await check(raw);
@@ -1740,18 +1744,8 @@ ${behaviour.map((b) => `- ${b}`).join("\n")}
       noteTurn(`blocked${round + 1}`, { problems: verdict.problems, draft: final.slice(0, 1500) });
       console.log(`[packs] ${this.context.tenantId}: reply blocked (round ${round + 1}, ${verdict.problems.length}): ${verdict.problems.map((p) => p.slice(0, 90)).join(" | ")}`);
       const fix = `${system}\n\n## CORRECTION\nYour previous reply was:\n"""\n${final.slice(0, 2500)}\n"""\nIt cannot be sent because ${verdict.problems.join("; and ")}. Write the reply again, keeping everything that was right - as the only reply: never mention, correct or apologise for an earlier version.${verdict.keep.length ? ` It must still give these amounts computed for the customer's request, as they are: ${verdict.keep.join("; ")}.` : ""}`;
-      // Test variant "evidence": the rewrite of unsupported statements gets the passages of this turn that state the
-      // fact they are about (chosen by Jev) - a blocked "I don't have the NIP" was rewritten twice into the same denial
-      // with the NIP on a page it had been given (dachywarszawa, 2026-12-02).
-      let evidence = "";
-      if (turnVariant().includes("evidence") && verdict.unsupported?.length && passages.length) {
-        const ev = await jevBearing(verdict.unsupported, passages.map((x) => x.slice(0, 4000))).catch(() => null);
-        const top = ev ? passages.map((x, i) => ({ x, s: ev[i] })).filter((y) => y.s >= 0.6).sort((y, z) => z.s - y.s).slice(0, 3) : [];
-        noteTurn(`evidence${round + 1}`, ev ? top.map((y) => `${y.s.toFixed(2)} ${y.x.slice(0, 160)}`) : "unavailable");
-        if (top.length) evidence = `\n\nWhat our information above says on what the unsupported statements are about - correct them from it; where it does not settle them, leave them out:\n${top.map((y) => `"""\n${y.x.slice(0, 4000)}\n"""`).join("\n")}`;
-      }
       let again = "";
-      try { again = (await this.backend.generate(fix + evidence, messages, this.maxTokens)).trim(); } catch {}
+      try { again = (await this.backend.generate(fix, messages, this.maxTokens)).trim(); } catch {}
       if (!again) break;
       final = again;
       verdict = await check(final);

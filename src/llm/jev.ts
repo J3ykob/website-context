@@ -226,21 +226,6 @@ export async function jevUnsupportedStatements(question: string, statements: str
   return out.every((v) => typeof v === "number") ? (out as number[]) : null;
 }
 
-/** Per passage: does it say something that settles one of the statements (confirms, corrects or contradicts it)? */
-export async function jevBearing(statements: string[], passages: string[], timeoutMs = 5000): Promise<number[] | null> {
-  if (!statements.length || !passages.length) return [];
-  const questions: Record<string, JevQuestion> = {};
-  const state: Record<string, unknown> = { statements };
-  passages.forEach((p, i) => {
-    state[`passage${i}`] = p;
-    questions[`b${i}`] = { type: "noul", instructions: `Does \`passage${i}\` (a piece of the business's own information) state the fact that one of \`statements\` is about - so that it confirms, corrects or contradicts that statement? A passage only on the same general topic is no.` };
-  });
-  const answers = await jevAsk(state, questions, timeoutMs);
-  if (!answers) return null;
-  const out = passages.map((_, i) => (answers[`b${i}`] as JevNoulAnswer | undefined)?.noul);
-  return out.every((v) => typeof v === "number") ? (out as number[]) : null;
-}
-
 /**
  * Jev's health from real traffic: the last 5 minutes of outcomes. Out of credits (402) or mostly failing
  * means the chat runs without its checks - the deep health check alerts on it (it once ran out of
