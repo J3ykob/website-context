@@ -296,6 +296,25 @@ function oddValues(j: any): string[] {
   return [...new Set(records.flatMap((rec) => Object.entries(rec).filter(([, v]) => v !== null && typeof v === "object" && readingsOf(v, "hour") === null && !isPartialDate(v)).map(([name]) => name)))];
 }
 
+// The same message read twice gives different requests: 20 price questions quoted 5 times each agreed on one quote
+// in 74% of the quotes, 8 of 20 in all five (2026-12-03, temperature 0, one pinned provider) - and the odd reading is
+// the costly one (a course AND the voucher for it: 2214,99 zł for 915,99 zł; two packages added up: 7700 zł).
+// So a quote reads the message QUOTE_READS times at once and takes the reading closest to the others.
+const QUOTE_READS = () => Math.max(1, Number(process.env.QUOTE_READS) || 3);
+/** What a reading consists of, as comparable parts: its lines (item, item with inputs), each other way's items, whether anything is unlisted. */
+function requestParts(r: Request): Set<string> {
+  const way = (lines: Request["lines"]) => lines.map((l) => l.item).sort().join("+");
+  return new Set([`all:${way(r.lines)}`, ...r.lines.flatMap((l) => [`item:${l.item}`, `line:${l.item}:${JSON.stringify(Object.entries(l.inputs || {}).sort())}`]), ...(r.ways || []).map((w) => `way:${way(w.lines)}`), `ways:${(r.ways || []).length}`, `unlisted:${r.unlisted?.length ? 1 : 0}`]);
+}
+/** Of several readings of one message, the one that shares the most with the others (structure only); the first of equals. */
+export function centralRequest(reads: Request[]): Request {
+  if (reads.length < 3) return reads[0];
+  const parts = reads.map(requestParts);
+  const alike = (a: Set<string>, b: Set<string>) => { const both = [...a].filter((x) => b.has(x)).length; return both / (a.size + b.size - both); };
+  const score = parts.map((a, i) => parts.reduce((n, b, j) => (i === j ? n : n + alike(a, b)), 0));
+  return reads[score.indexOf(Math.max(...score))];
+}
+
 /**
  * The customer's message as a request in the business's terms (text -> structure); its quantities as read - numbers,
  * periods, conversions (priceRequest counts them). `today`: what the dates are read against; `notes`: what the business's
@@ -953,7 +972,10 @@ export async function quoteResult(pb: PricingBusiness, convo: string, opts: { no
   const today = todayLine();
   const unitsP = durationUnits(pb, catalog);
   const once = async (notes?: string[]) => {
-    const read1 = await read(convo, catalog, llm, partShared, { today, notes });
+    // Read QUOTE_READS times at once, the most central reading taken (centralRequest).
+    const reads = (await Promise.all(Array.from({ length: QUOTE_READS() }, () => read(convo, catalog, llm, partShared, { today, notes }).catch(() => null)))).filter((x): x is Request => !!x);
+    if (!reads.length) throw new Error("the request could not be read");
+    const read1 = centralRequest(reads);
     // Nothing item by item, but a package: the package is the request.
     const request: Request = read1.lines.length || !read1.ways?.length ? read1 : { context: read1.context, lines: read1.ways[0].lines, ways: read1.ways.slice(1) };
     if (!request.lines.length) return null;
