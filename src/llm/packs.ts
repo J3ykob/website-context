@@ -13,12 +13,16 @@
  * Behaviour (what to do this turn) is given to the model as instructions; the model writes every
  * word the customer sees. Code only selects, tracks the conversation and checks the reply.
  */
+import { turnVariant } from "./turn-usage.js";
 import type { CatalogChunk, KnowledgeCatalog } from "../knowledge/catalog.js";
 import { jevAsk, type JevQuestion, type JevNoulAnswer } from "./jev.js";
 
 export interface Pack { id: string; title: string; url: string; catalogs: string[]; chunks: CatalogChunk[]; chars: number; article?: boolean }
 // Blog posts, news and guides describe a topic in general - read as the offer they made the bot claim
 // grades and services the business doesn't sell ("up to C90/105" from a concrete blog post).
+// Test word "noart" (admin A/B): the page type "article" is ignored - whole sites carry it (Dworek Staropolski 55 of 56
+// pages, Pełny Parkiet 16 of 17 with its price list, 2026-12-04: the SEO plugin marks every page as an Article).
+const isArticle = (p: { article?: boolean }): boolean => !!p.article && !turnVariant().includes("noart");
 const ARTICLE_URL = /\/(blog|aktualnosci|aktualności|news|nowosci|poradnik|poradniki|porady|artykul|artykuly|wpis|article|articles|baza-wiedzy)(\/|$|-)/i;
 export interface PackIndex { packs: Map<string, Pack>; byUrl: Map<string, string>; topics: Map<string, string>; topicPages?: Map<string, string[]>; /** a large topic's pages by how much of it they hold, for topicPagesChecked */ topicPool?: Map<string, string[]> }
 
@@ -135,7 +139,7 @@ export function candidatePacks(index: PackIndex, hits: { content?: string; metad
   }
   // Articles (blog posts) take at most a few places: a blog-heavy site's posts outranked its own offer pages.
   let articles = 0;
-  const push = (id?: string) => { const p = id ? index.packs.get(id) : undefined; if (!p || out.includes(p) || (p.article && articles >= 4)) return; if (p.article) articles++; out.push(p); };
+  const push = (id?: string) => { const p = id ? index.packs.get(id) : undefined; if (!p || out.includes(p) || (isArticle(p) && articles >= 4)) return; if (isArticle(p)) articles++; out.push(p); };
   for (const h of hits) {
     const url = String(h.metadata.url || "");
     if (looseHit(h)) continue;
@@ -281,7 +285,7 @@ export function renderPacks(packs: Pack[], budget = 40000, hits?: string[], shar
   const used: Pack[] = [];
   packs.forEach((p, i) => {
     if (!bodies[i].length) return;
-    blocks.push(`### ${p.article ? "Article (general information, not our offer): " : ""}${p.title}${p.url ? ` | ${p.url}` : ""}\n${bodies[i].join("\n\n")}`);
+    blocks.push(`### ${isArticle(p) ? "Article (general information, not our offer): " : ""}${p.title}${p.url ? ` | ${p.url}` : ""}\n${bodies[i].join("\n\n")}`);
     used.push(p);
   });
   return { text: blocks.join("\n\n---\n\n"), used, passages };
