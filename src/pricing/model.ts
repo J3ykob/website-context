@@ -359,7 +359,7 @@ const PART_CHARS = 40000; // page text per part (one generation call)
 // No cap on parts by default (owner 2026-11-02: capped builds left 15-19 offer items out of the model);
 // PRICING_MAX_PARTS sets one.
 const MAX_PARTS = () => Number(process.env.PRICING_MAX_PARTS) || Infinity;
-export interface PricingBusiness { tenantId: string; /** "knowledge": built from the knowledge catalogue, hash = knowledgeHash; absent: from the scrape's offer pages, hash = pagesHash */ from?: "knowledge"; hash: string; builtAt: string; model: string; parts: PricingModel[]; /** the same order item in several parts, as "<part>:<id>" - the one that quotes it first (mergeOrderItems) */ same?: string[][]; costUsd: number; missing: string[]; failed?: string[] }
+export interface PricingBusiness { tenantId: string; /** "knowledge": built from the knowledge catalogue, hash = knowledgeHash; absent: from the scrape's offer pages, hash = pagesHash */ from?: "knowledge"; hash: string; builtAt: string; model: string; parts: PricingModel[]; /** the same order item in several parts, as "<part>:<id>" - the one that quotes it first (mergeOrderItems) */ same?: string[][]; /** the same product or service under several ids (twinItems): the first `priced` of each group have a price in their program, the others none - those the reader does not see */ twins?: { items: string[]; priced: number }[]; costUsd: number; missing: string[]; failed?: string[] }
 
 /** The generation model with reasoning on (one-off per business; OpenRouter, pinned to the model's maker). */
 export function reasonedLlm(model: string, usage?: { usd: number }): Llm {
@@ -488,7 +488,9 @@ export async function buildBusiness(tenantId: string, business: string, offerPag
   const built = slots.filter((x): x is PricingModel => !!x);
   console.log(`[pricing] ${tenantId}: ${built.length} part(s), ${built.reduce((n, p) => n + p.catalog.items.length, 0)} items, checks ${built.reduce((n, p) => n + (p.verified?.agreed || 0), 0)}/${built.reduce((n, p) => n + (p.verified?.cases || 0), 0)}, missing ${missing.length}, $${usage.usd.toFixed(2)}`);
   const merged = await mergeOrderItems(built).catch(() => undefined);
-  return { tenantId, ...(opts.from ? { from: opts.from } : {}), ...(merged ? { same: merged } : {}), hash, builtAt: new Date().toISOString(), model, parts: built, costUsd: usage.usd, missing, failed };
+  const pb: PricingBusiness = { tenantId, ...(opts.from ? { from: opts.from } : {}), ...(merged ? { same: merged } : {}), hash, builtAt: new Date().toISOString(), model, parts: built, costUsd: usage.usd, missing, failed };
+  const twins = await twinItems(pb, cheap).catch(() => undefined);
+  return { ...pb, ...(twins ? { twins } : {}), costUsd: usage.usd };
 }
 
 /**
@@ -568,6 +570,54 @@ export async function mergeOrderItems(parts: PricingModel[]): Promise<string[][]
 // any setting tried - which reads as right (2026-11-29).
 const SAME_MIN = 0.65;
 const SAME_CHARGE = (k: number) => `Are \`added\` and \`others[${k}]\` one and the same charge of this business under two names (for example the travel to the customer, the delivery, a deposit) - so that an order is charged it once, not once for each?`;
+
+/**
+ * The other step that makes separately built parts one model: which of their products and services are the same thing.
+ *
+ * Each part names what its pages offer on its own, so a service described on three pages is three items - and often
+ * only one of them has the price: angelikasolecka_pl had "Facepainting" (price on request), "Malowanie twarzy" (from
+ * 200 zł/h) and a third; aniatkaczyk_pl three bridal make-ups, one priced. The reader of a price question then took
+ * another of them each time (10 different readings of one message in 10; 36 of 56 production quotes had three
+ * different readings, 2026-12-04), and a reply said "no price for that" beside the priced twin.
+ * One model call reads the catalogue as the reader sees it and groups the ids that are one thing (text -> structure);
+ * code then asks each member's program for a price with nothing given: in a group with a priced member, the unpriced
+ * ones are hidden from the reader (catalogFor); a group with no priced member keeps its first. Members that each have
+ * a price all stay - two prices for one thing is what the site says. undefined when the model gave no usable answer; skipped over TWINS_MAX_ITEMS items.
+ */
+const TWINS_MAX_ITEMS = 600;
+const TWINS = `Below are the items of ONE business's price catalogue. It was put together from several of the business's
+pages, each read on its own, so the same product or service can be there more than once under different ids and names.
+Group the ids that are one and the same thing a customer would ask for: the same service or product, for the same kind
+of customer and the same occasion, in the same variant.
+NOT the same thing (never group): different sizes, weights, models or variants; a package and a single service in it; a
+trial and the main service; the same thing under another price list (for wedding guests / for other guests, for
+companies / for private customers, another season or year); a charge of the whole order (delivery, travel, deposit).
+When unsure, do not group.
+Answer JSON only: {"groups": [["id", "id"], ...]} - groups of two or more ids, each id in at most one group; {"groups": []} when there are none.`;
+export async function twinItems(pb: PricingBusiness, llm: Llm): Promise<PricingBusiness["twins"]> {
+  const view = await catalogFor({ ...pb, twins: undefined });
+  const items = view.items.filter((i) => !i.order);
+  if (items.length < 2 || items.length > TWINS_MAX_ITEMS) return [];
+  let j: any = null;
+  try { j = firstJson(await llm(TWINS, items.map((i) => `${i.id} | ${i.name}${i.note ? ` | ${String(i.note).slice(0, 200)}` : ""}`).join("\n"), 4000)); } catch { return undefined; }
+  if (!Array.isArray(j?.groups)) return undefined;
+  const ids = new Set(items.map((i) => i.id)), used = new Set<string>();
+  const groups: string[][] = [];
+  for (const g of j.groups as unknown[]) {
+    const own = Array.isArray(g) ? [...new Set(g.filter((id): id is string => typeof id === "string" && ids.has(id) && !used.has(id)))] : [];
+    if (own.length < 2) continue;
+    own.forEach((id) => used.add(id));
+    groups.push(own);
+  }
+  const owner = await ownersOf(pb);
+  const GIVES = new Set(["price", "range", "needs", "included"]);
+  const out: NonNullable<PricingBusiness["twins"]> = [];
+  for (const g of groups) {
+    const gives = await Promise.all(g.map(async (id) => { const q = (await run(pb.parts[owner.get(id)!].code, "quote", { context: {}, lines: [{ item: id, inputs: {} }] }, 2000).catch(() => null)) as Quote | null; return !!q?.lines?.some((l) => l.item === id && GIVES.has(l.status)); }));
+    out.push({ items: [...g.filter((_, n) => gives[n]), ...g.filter((_, n) => !gives[n])], priced: gives.filter(Boolean).length });
+  }
+  return out;
+}
 
 /** For each of `others`: is it the same charge as the added line `a`, under another name? Jev, remembered per pair of
  *  items for the loaded model; no answer = not the same (both stay). */
@@ -729,6 +779,9 @@ export async function catalogFor(pb: PricingBusiness): Promise<Catalog> {
   // items it asked for one in one run and the other in the next.
   const idOf = (key: string) => key.slice(key.indexOf(":") + 1);
   const hidden = new Set((pb.same || []).flatMap((c) => c.map(idOf).filter((id) => id !== idOf(c[0]))));
+  // Of the products that are one thing (pb.twins): the ones without a price when another of the group has one; all but
+  // the first when none has.
+  for (const g of pb.twins || []) for (const id of g.items.slice(Math.max(1, g.priced))) hidden.add(id);
   const items = pb.parts.flatMap((p, k) => (p.catalog.items || []).filter((i) => owner.get(i.id) === k && !hidden.has(i.id) && !seen.has(i.id) && !!seen.add(i.id)));
   return { ...catalogOf(pb), items };
 }
