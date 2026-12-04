@@ -241,7 +241,8 @@ value is one number in the catalogue's unit ("30 hours over two days" = 30 hours
 An amount said only roughly ("half a day", "a few") is left out: the program asks the customer for it.
 Every product or service asked for is a line - for each person or thing the item that is for them (a bridesmaid's
 make-up is not the bride's). When several catalogue items could each cover the same ONE thing, they are OPTIONS of
-that need - only the cheapest of them counts. An item that covers SEVERAL of the things asked (a package) is no option
+that need - only the cheapest of them counts; items the customer would take TOGETHER are never options of one need
+but a need each ("a room with breakfast" = the room, and the breakfasts). An item that covers SEVERAL of the things asked (a package) is no option
 of one of them: give it in "other_ways" - a complete second answer to the whole request, the package with everything
 asked for that it does not contain. An item that is not what the customer asks for, even
 if it could do a similar job (a trencher when a mini excavator is asked for), is not an option: a thing asked for that
