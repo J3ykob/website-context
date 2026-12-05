@@ -1561,9 +1561,11 @@ ${behaviour.map((b) => `- ${b}`).join("\n")}
       system = system.replace(/- Warranty, guarantees, VAT invoices, insurance, payment and legal terms: only what our information states\. /, "- ");
     }
     noteTurn("used", used.map((p) => p.title.slice(0, 60)));
-    // Test word "site" (A/B): the prompt calls what it answers from "our website", not "our information" - the name the
-    // model echoed to customers ("z naszych informacji wynika", "nos informations") in 13 of 16 meta-blocked turns.
-    const site = turnVariant().split(" ").includes("site") && !!this.getAllowedDomain();
+    // A business with a website: the prompt calls what it answers from "our website", not "our information" - the name the
+    // model echoed to customers ("z naszych informacji wynika", "nos informations") in 13 of 16 meta-blocked turns. A/B on 38
+    // turns of 17 conversations (2026-12-05): blocked drafts 21 -> 8 (meta-talk 11 -> 2), mean reply 6.4 s -> 4.8 s, sent
+    // while still flagged 6 -> 1; blind pairs 8:7 and 8:5 with 2 and 4 ties (no difference beyond run-to-run noise).
+    const site = !!this.getAllowedDomain();
     const sys = (t: string) => site ? t.replace("## Our information for this conversation (use only this for facts about us)", "## From our website and price list, for this conversation (use only this for facts about us)").replace(/\b([Oo])ur (?:own )?information\b/g, "$1ur website") : t;
     if (turnVariant().split(" ").includes("trace")) noteTurn("system", sys(system));
     noteTurn("behaviour", behaviour.map(behaviourName));
@@ -1699,8 +1701,8 @@ ${behaviour.map((b) => `- ${b}`).join("\n")}
       if (opts.formOpen && checks && nl("takesHere") < 0.4) { noteTurn("takesHere", nl("takesHere")); problems.push("it does not tell the customer that their request can be taken here in this chat - after the answer, say so in one short sentence and ask for the first details still needed"); }
       if (nl("expired") >= 0.6) { noteTurn("expired", nl("expired")); problems.push("it presents an offer as current although the period it gives for it has already ended - say plainly that it has ended, give no total from it, and say the current price needs confirming with us"); }
       if (nl("promises") >= 0.6) problems.push("it offers or promises something this chat cannot do (checking availability, calculating, measuring, booking, calling back) - offer nothing of the kind");
-      // Not with the owner (test word "site"): "I have no NIP in my data" is what this chat honestly says about itself there.
-      if (!(site && owner) && nl("meta") >= 0.6) problems.push("it talks about 'the information' / 'materials' / 'data' it has instead of speaking as the business ('we', 'on our website', 'our price list')");
+      // Not with the owner: "I have no NIP in my data" is what this chat honestly says about itself there (8 of 26 meta blocks).
+      if (!owner && nl("meta") >= 0.6) problems.push("it talks about 'the information' / 'materials' / 'data' it has instead of speaking as the business ('we', 'on our website', 'our price list')");
       // Not when the open form takes the rest of the message: the answer leaves the details alone as told, was blocked as
       // "skips a part", and its rewrites ended in "I cannot pass your details on" above the form's summary (innerebud_pl, 2026-12-02).
       if (!opts.inForm && nl("unanswered") >= 0.6) problems.push("it skips a part of the customer's question - answer every part, or say for that part that you don't know");
