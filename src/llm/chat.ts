@@ -1561,12 +1561,16 @@ ${behaviour.map((b) => `- ${b}`).join("\n")}
       system = system.replace(/- Warranty, guarantees, VAT invoices, insurance, payment and legal terms: only what our information states\. /, "- ");
     }
     noteTurn("used", used.map((p) => p.title.slice(0, 60)));
-    if (turnVariant().split(" ").includes("trace")) noteTurn("system", system);
+    // Test word "site" (A/B): the prompt calls what it answers from "our website", not "our information" - the name the
+    // model echoed to customers ("z naszych informacji wynika", "nos informations") in 13 of 16 meta-blocked turns.
+    const site = turnVariant().split(" ").includes("site") && !!this.getAllowedDomain();
+    const sys = (t: string) => site ? t.replace("## Our information for this conversation (use only this for facts about us)", "## From our website and price list, for this conversation (use only this for facts about us)").replace(/\b([Oo])ur (?:own )?information\b/g, "$1ur website") : t;
+    if (turnVariant().split(" ").includes("trace")) noteTurn("system", sys(system));
     noteTurn("behaviour", behaviour.map(behaviourName));
     if (network) noteTurn("network", network.labels);
     let raw = "";
     markTurn("stream");
-    await this.backend.generateStream!(system, messages, this.maxTokens, (d) => { raw += d; onToken(d); });
+    await this.backend.generateStream!(sys(system), messages, this.maxTokens, (d) => { raw += d; onToken(d); });
     // Searching the network: the status line while it runs, then the same message continues with what was found.
     if (searching) {
       this.statusOf.get(sessionKey)?.({ kind: "network", text: (NETWORK_SEARCH[lang] || NETWORK_SEARCH.en) });
@@ -1584,7 +1588,7 @@ ${behaviour.map((b) => `- ${b}`).join("\n")}
       // The shown start goes in as our message (the model allows no prefill): with it only in the prompt
       // the model answered the question again from the top (3 of 4 tries, 2026-10-27).
       const cont: ChatMessage[] = [...messages, { role: "assistant", content: raw.trim() }, { role: "user", content: "(Internal note, not from the customer: the network check has finished. Continue your message above - write only the new part, it is appended right after it.)" }];
-      await this.backend.generateStream!(system, cont, this.maxTokens, (d) => { more += d; onToken(d); });
+      await this.backend.generateStream!(sys(system), cont, this.maxTokens, (d) => { more += d; onToken(d); });
       raw = `${raw.trim()}\n\n${more.trim()}`;
     }
     // Checks; a failed one blocks the reply and sends it back to the model with the reasons. Every
@@ -1695,7 +1699,8 @@ ${behaviour.map((b) => `- ${b}`).join("\n")}
       if (opts.formOpen && checks && nl("takesHere") < 0.4) { noteTurn("takesHere", nl("takesHere")); problems.push("it does not tell the customer that their request can be taken here in this chat - after the answer, say so in one short sentence and ask for the first details still needed"); }
       if (nl("expired") >= 0.6) { noteTurn("expired", nl("expired")); problems.push("it presents an offer as current although the period it gives for it has already ended - say plainly that it has ended, give no total from it, and say the current price needs confirming with us"); }
       if (nl("promises") >= 0.6) problems.push("it offers or promises something this chat cannot do (checking availability, calculating, measuring, booking, calling back) - offer nothing of the kind");
-      if (nl("meta") >= 0.6) problems.push("it talks about 'our information' / 'materials' / 'data' instead of speaking as the business");
+      // Not with the owner (test word "site"): "I have no NIP in my data" is what this chat honestly says about itself there.
+      if (!(site && owner) && nl("meta") >= 0.6) problems.push("it talks about 'the information' / 'materials' / 'data' it has instead of speaking as the business ('we', 'on our website', 'our price list')");
       // Not when the open form takes the rest of the message: the answer leaves the details alone as told, was blocked as
       // "skips a part", and its rewrites ended in "I cannot pass your details on" above the form's summary (innerebud_pl, 2026-12-02).
       if (!opts.inForm && nl("unanswered") >= 0.6) problems.push("it skips a part of the customer's question - answer every part, or say for that part that you don't know");
@@ -1746,7 +1751,7 @@ ${behaviour.map((b) => `- ${b}`).join("\n")}
       console.log(`[packs] ${this.context.tenantId}: reply blocked (round ${round + 1}, ${verdict.problems.length}): ${verdict.problems.map((p) => p.slice(0, 90)).join(" | ")}`);
       const fix = `${system}\n\n## CORRECTION\nYour previous reply was:\n"""\n${final.slice(0, 2500)}\n"""\nIt cannot be sent because ${verdict.problems.join("; and ")}. Write the reply again, keeping everything that was right - as the only reply: never mention, correct or apologise for an earlier version.${verdict.keep.length ? ` It must still give these amounts computed for the customer's request, as they are: ${verdict.keep.join("; ")}.` : ""}`;
       let again = "";
-      try { again = (await this.backend.generate(fix, messages, this.maxTokens)).trim(); } catch {}
+      try { again = (await this.backend.generate(sys(fix), messages, this.maxTokens)).trim(); } catch {}
       if (!again) break;
       final = again;
       verdict = await check(final);
