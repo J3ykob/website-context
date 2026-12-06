@@ -26,7 +26,7 @@ import { getQuickJS, shouldInterruptAfterDeadline } from "quickjs-emscripten";
 import { countInputs, readingsOf, isPartialDate, todayLine, type TimeUnit } from "./quantity.js";
 
 export interface InputSpec { name: string; meaning: string; type: "number" | "boolean" | "choice" | "date" | "text"; unit?: string; options?: string[] }
-export interface CatalogItem { id: string; name: string; inputs: InputSpec[]; note?: string; /** a charge or condition of the whole order that quote() may add by itself */ order?: boolean }
+export interface CatalogItem { id: string; name: string; inputs: InputSpec[]; note?: string; /** a charge or condition of the whole order that quote() may add by itself */ order?: boolean; /** an advance on the order's own price (a deposit): priced, never in a total */ advance?: boolean }
 export interface Catalog { business: string; currency: string; shared: InputSpec[]; items: CatalogItem[] }
 export interface Request { context: Record<string, unknown>; lines: { item: string; inputs: Record<string, unknown>; need?: string }[]; /** other complete ways to cover the same request (a package in place of single items) - each quoted on its own */ ways?: { what: string; lines: Request["lines"] }[]; /** things asked for that no catalogue item is for, in the reader's words */ unlisted?: string[] }
 export interface QuoteLine { item: string; status: "price" | "range" | "needs" | "on_request" | "not_offered" | "included"; amount?: number; min?: number; max?: number | null; needs?: string[]; note?: string; need?: string; alternative?: boolean }
@@ -85,12 +85,15 @@ export async function run(code: string, fn: "needs" | "quote" | "catalog", arg: 
 const GENERATE = `You turn a business's own web pages into its quoting program - how it prices what it offers, as code.
 Write ONE JavaScript program (no imports, no I/O, pure functions) that defines:
 
-const catalog = { business, currency, shared: [InputSpec], items: [{ id, name, inputs: [InputSpec], note, order? }] };
+const catalog = { business, currency, shared: [InputSpec], items: [{ id, name, inputs: [InputSpec], note, order?, advance? }] };
   // InputSpec = { name, meaning, type: "number"|"boolean"|"choice"|"date"|"text", unit?, options? }
   // shared = inputs that apply to the whole order (date, venue distance, number of guests...)
   // items = every product or service the pages offer, each with the inputs ITS price needs (none for a fixed price)
   // order: true on an item that is a charge or condition of the WHOLE order, not a product - delivery, travel to the
   //   customer, a deposit, a minimum-order surcharge. Every line quote() adds by itself is such an item.
+  // advance: true (with order: true) on an advance on the order's own price - a deposit (zadatek, zaliczka) paid first
+  //   and counted into what the customer pays. Its line has status "price" with the amount the pages state, also
+  //   when the customer asks for it on its own; the caller leaves it out of every total.
 function needs(request) -> [{ item, missing: [input names] }]   // what is still missing for each line
 function quote(request) -> { lines: [QuoteLine], total, rules }
   // request = { context: {shared input values}, lines: [{ item: id, inputs: {...} }] }
@@ -176,13 +179,15 @@ export async function build(business: string, pages: { url: string; text: string
 // ── Verified before it is used ──
 const CASES = `You check a quoting program. From the business's pages ONLY (not from any program), write test requests and
 the quote each must get. Cover: single items, several items in one order, edge values at every boundary the
-pages state (tiers, free distance, minimums), a missing input (expected status "needs"), and something the pages
-do not price (expected "on_request"). Use the catalogue's item ids and input names.
+pages state (tiers, free distance, minimums), a missing input (expected status "needs"), something the pages
+do not price (expected "on_request"), and every item of the whole order (a deposit, travel, delivery - "order": true
+in the catalogue) asked for on its own: a customer asks "how much is the deposit?" without naming a product, and the
+amount the pages state for it is expected. Use the catalogue's item ids and input names.
 Answer JSON: {"cases": [{"request": {"context": {}, "lines": [{"item": "...", "inputs": {}}]},
   "expected": {"lines": [{"item": "...", "status": "price|range|needs|on_request|not_offered|included", "amount": 0, "min": 0, "max": 0}], "total": {"min": 0, "max": 0} }, "why": "..."}]}
 status is EXACTLY one of those six words ("included" = its price is part of another item's, e.g. inside a package). When the customer does not choose between options the business
 prices, expect "range" over them (or "price" when the business takes the cheapest for the customer); expect
-"needs" only when no price can be given without the input. 8 to 12 cases.`;
+"needs" only when no price can be given without the input. 8 to 14 cases.`;
 
 const close = (a?: number | null, b?: number | null) => a == null || b == null ? a == b : Math.abs(a - b) <= Math.max(0.5, Math.abs(b) * 0.005);
 
@@ -646,6 +651,10 @@ async function sameCharge(pb: PricingBusiness, a: QuoteLine, ka: number, others:
  */
 export async function quoteBusiness(pb: PricingBusiness, request: Request): Promise<Quote> {
   const lines: QuoteLine[] = [], rules: string[] = [];
+  // An advance on the order's own price (a deposit) is no cost of its own: never counted in the total (pelnyparkiet_pl's
+  // 800 zł deposit came from one part beside the 5500 zł package of another - "Total: 6300 PLN"; dworekstaropolski_com's
+  // 1500 zł made a 100-2000 zł ceremony 1600-3500 zł, 2026-12-06). The flag is the build's (GENERATE).
+  const advance = new Set(pb.parts.flatMap((p) => p.catalog.items.filter((i) => i.advance).map((i) => i.id)));
   const owner = await ownersOf(pb);
   const added = new Map<QuoteLine, number>(); // the lines a part added itself -> that part
   // The same item asked for twice is two lines ("and one more of the same"): a program answers per item id, and the
@@ -763,7 +772,7 @@ export async function quoteBusiness(pb: PricingBusiness, request: Request): Prom
   const counted: { best: QuoteLine; top: number | null }[] = [];
   for (const g of groups.values()) {
     const priced = g.filter((l) => low(l) < Infinity).sort((a, b) => low(a) - low(b));
-    if (priced[0]) counted.push({ best: priced[0], top: priced.some((l) => high(l) === null) ? null : Math.max(...priced.map((l) => high(l)!)) });
+    if (priced[0] && !advance.has(priced[0].item)) counted.push({ best: priced[0], top: priced.some((l) => high(l) === null) ? null : Math.max(...priced.map((l) => high(l)!)) });
     if (g.length > 1) for (const l of g) if (l !== priced[0]) l.alternative = true;
   }
   const total = counted.length ? { min: counted.reduce((n, c) => n + low(c.best), 0), max: counted.some((c) => c.top === null) ? null : counted.reduce((n, c) => n + c.top!, 0) } : null;
@@ -901,7 +910,8 @@ export function renderQuote(catalog: Catalog, quotes: Quote[], assumed: string[]
   // 15 110 zl for "a wedding for 85" (2026-11-04 eval; the wedding itself is 18 085 zl).
   const several = new Set(kept.filter((l) => l.alternative).map((l) => l.need || ""));
   const tag = (l: QuoteLine) => (several.has(l.need || "") ? (l.alternative ? " (another option for the same thing)" : " (one option)") : "");
-  const priceOf = (l: QuoteLine) => l.status === "price" ? `${zl(l.amount!)} for this request, final (its note shows how it is worked out - add nothing from the note)` : l.status === "range" ? `${zl(l.min!)}${l.max != null ? ` - ${zl(l.max)}` : " or more"}` : l.status === "needs" ? `needs: ${(l.needs || []).join(", ")} (ask the customer)` : l.status === "on_request" ? (own ? "no amount computed here - its price only as our information above states it" : "price on request") : l.status === "included" ? "included in another item's price" : "not in our offer";
+  const isAdvance = (id: string) => catalog.items.some((i) => i.id === id && i.advance);
+  const priceOf = (l: QuoteLine) => l.status === "price" && isAdvance(l.item) ? `${zl(l.amount!)} - paid first as an advance on the price of what is ordered and counted into it: no extra cost, in no total` : l.status === "price" ? `${zl(l.amount!)} for this request, final (its note shows how it is worked out - add nothing from the note)` : l.status === "range" ? `${zl(l.min!)}${l.max != null ? ` - ${zl(l.max)}` : " or more"}` : l.status === "needs" ? `needs: ${(l.needs || []).join(", ")} (ask the customer)` : l.status === "on_request" ? (own ? "no amount computed here - its price only as our information above states it" : "price on request") : l.status === "included" ? "included in another item's price" : "not in our offer";
   // The same line under the other readings: the same item for the same need - whichever option is the cheapest there (a
   // daily rate under one reading, the weekend package under the other, review 2026-11-05).
   const twin = (o: Quote, l: QuoteLine) => o.lines.find((x) => x.item === l.item && x.need === l.need);

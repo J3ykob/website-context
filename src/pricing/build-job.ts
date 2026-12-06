@@ -56,8 +56,8 @@ export interface PricingSource { pages: { url: string; text: string }[]; terms: 
  * each patched on its own, while the chat read all of it from the catalogue. Across 22 businesses the catalogue has
  * as many amounts or more for 18 (Angelika 202 vs 110, Rentbud 625 vs 474) and 1-11 fewer for 4.
  *
- * - pages: every page with a passage of the offer's topics (pricing, services, products, FAQ and procedures), as those
- *   passages, in the catalogue's order - when Jev reads the page as the business's own offer and not an article about
+ * - pages: every page with a passage of the offer's topics (pricing, services, products, FAQ and procedures), whole
+ *   (all its passages, see below), in the catalogue's order - when Jev reads the page as the business's own offer and not an article about
  *   a topic (the site map's "post" does not decide: 41 of dworekstaropolski_com's 42 offer pages are posts in it).
  *   Jev not answering for a batch: its pages that have a pricing, services or products passage.
  * - terms: the passages of the "policies" topic that Jev reads as conditions of every order (delivery, payment,
@@ -75,12 +75,18 @@ export async function pricingSource(tenantId: string, model: string): Promise<Pr
   // The offer's pages.
   const byPage = new Map<string, typeof chunks>();
   for (const c of chunks) if (OFFER_TOPICS.has(c.catalogId)) byPage.set(same(c.url!), [...(byPage.get(same(c.url!)) || []), c]);
+  // A page taken is taken whole, with its passages of every other topic: a passage's topic label can be wrong, and the
+  // passage was then lost to the build (pelnyparkiet_pl: the FAQ's "zadatek to 800 zł" and "do 50 km od centrum Warszawy"
+  // were labelled reviews - the program quoted the deposit "on request" and travel as included at 90 km, 2026-12-06).
+  // On 12 businesses the pages grow by 2-30% (pelnyparkiet_pl x2, its FAQ; zajacfoto_com +53%).
+  const whole = new Map<string, string>();
+  for (const c of chunks) { const t = siteText(c.content); if (t) whole.set(same(c.url!), `${whole.has(same(c.url!)) ? `${whole.get(same(c.url!))}\n\n` : ""}${t}`); }
   const cand = ownLanguage([...byPage].map(([url, cs]) => ({ url, text: cs.map((c) => siteText(c.content)).filter(Boolean).join("\n\n"), core: cs.some((c) => c.catalogId !== "howto") })).filter((p) => p.text));
   const pages: { url: string; text: string }[] = [];
   for (let at = 0; at < cand.length; at += JEV_PAGES) {
     const batch = cand.slice(at, at + JEV_PAGES);
     const a = await jevAsk({ pages: batch.map((p) => `${p.url}\n${p.text.slice(0, JEV_PAGE_CHARS)}`) }, Object.fromEntries(batch.map((_, k) => [`o${k}`, { type: "noul" as const, instructions: `Does \`pages[${k}]\` present the business's own offer - its products or services, a price list, a booking or ordering page, its answers about ordering - rather than an article, guide or post about a topic?` }])), 20000).catch(() => null);
-    batch.forEach((p, k) => { if (a ? ((((a as any)[`o${k}`]?.noul) as number) ?? 0) >= 0.5 : p.core) pages.push({ url: p.url, text: p.text }); });
+    batch.forEach((p, k) => { if (a ? ((((a as any)[`o${k}`]?.noul) as number) ?? 0) >= 0.5 : p.core) pages.push({ url: p.url, text: whole.get(p.url) || p.text }); });
   }
   // The general terms.
   // The terms of the versions left out are left out with them.
