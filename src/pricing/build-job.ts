@@ -91,7 +91,11 @@ export async function pricingSource(tenantId: string, model: string): Promise<Pr
   // The general terms.
   // The terms of the versions left out are left out with them.
   const versions = new Set(cand.map((p) => langOf(p.url)));
-  const policies = chunks.filter((c) => c.catalogId === "policies" && (!versions.size || versions.has(langOf(c.url!))));
+  // Also the offer passages of the pages NOT taken above (articles, posts): a business states a condition of every
+  // order there too. kamilkozielewicz_pl's "travel is in the price up to about 40 km" is only in two blog posts, so
+  // its program had travel "on request" for a wedding 35 km away (2026-12-07).
+  const taken = new Set(pages.map((p) => p.url));
+  const policies = chunks.filter((c) => (c.catalogId === "policies" || (OFFER_TOPICS.has(c.catalogId) && !taken.has(same(c.url!)))) && (!versions.size || versions.has(langOf(c.url!))));
   const picked: { url: string; text: string; p: number }[] = [];
   for (let at = 0; at < policies.length; at += JEV_PAGES) {
     const batch = policies.slice(at, at + JEV_PAGES);
